@@ -29,8 +29,8 @@ struct RainUniforms {
     var f: SIMD4<Float> // parallax: street offset (uv), bokeh offset (glass units)
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var m: SIMD4<Float> // scene (0 street, 1 trees), autumn, daylight, wind direction
-    var l0: SIMD4<Float> // trees: first lamp, foot x, foot y, power, -
-    var l1: SIMD4<Float> // trees: second lamp
+    var l0: SIMD4<Float> // trees: first lamp, foot x, foot y, power | x of the light by the window
+    var l1: SIMD4<Float> // trees: second lamp | strength of the light by the window
     var lc: SIMD4<Float> // trees: colour of the lamps
 }
 
@@ -160,7 +160,8 @@ final class RainRenderer {
         let loaded = showsTrees ? nil : Self.loadPhoto(device: device, bundle: bundle)
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device) else { return nil }
 
-        let seed64 = UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1
+        let seed64 = settings.tuning.seed != 0 ? settings.tuning.seed
+            : UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1
 
         self.layer = layer
         self.device = device
@@ -182,7 +183,8 @@ final class RainRenderer {
         self.simulation = DropSimulation(seed: seed64, detail: isPreview ? 0.6 : 1.0)
         self.bokeh = BokehField(seed: seed64 &* 2_654_435_761)
         self.trees = showsTrees
-            ? TreeField(seed: seed64 &* 0xD6E8_FEB8_6659_FD93, season: settings.season, detail: isPreview ? 0.5 : 1.0)
+            ? TreeField(seed: seed64 &* 0xD6E8_FEB8_6659_FD93, season: settings.season,
+                        detail: isPreview ? 0.5 : 1.0, tuning: settings.tuning)
             : nil
         self.seed = Float(seed64 % 1000) / 1000.0
         var phaseRNG = RandomGenerator(seed: seed64 &* 0x9E37_79B9)

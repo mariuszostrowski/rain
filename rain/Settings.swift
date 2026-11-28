@@ -32,9 +32,19 @@ enum Season: Int, CaseIterable {
     }
 }
 
+/// Lighting of the trees scene, relative to its built-in look. There is no interface for
+/// these: tools/preview.sh sets them so that the balance can be tuned by eye.
+struct Tuning: Equatable {
+    var ambient: Float = 1      // daylight left in the sky
+    var nearLight: Float = 0    // light spilling out of the window onto what is close; off by default
+    var lamps: Float = 1        // the lamps further back
+    var seed: UInt64 = 0        // non-zero: grow the same scene every time
+}
+
 struct RainSettings: Equatable {
     var scene: SceneKind = .street
     var season: Season = .summer
+    var tuning = Tuning()
 
     private static let sceneKey = "scene"
     private static let seasonKey = "season"
@@ -47,8 +57,15 @@ struct RainSettings: Equatable {
     /// Missing or unknown values fall back to the original night street.
     static func load() -> RainSettings {
         guard let defaults else { return RainSettings() }
+        func factor(_ key: String, _ standard: Float) -> Float {
+            (defaults.object(forKey: key) as? NSNumber)?.floatValue ?? standard
+        }
+        let tuning = Tuning(ambient: factor("tuneAmbient", 1), nearLight: factor("tuneNearLight", 0),
+                            lamps: factor("tuneLamps", 1),
+                            seed: UInt64(bitPattern: Int64(defaults.integer(forKey: "tuneSeed"))))
         return RainSettings(scene: SceneKind(rawValue: defaults.integer(forKey: sceneKey)) ?? .street,
-                            season: Season(rawValue: defaults.integer(forKey: seasonKey)) ?? .summer)
+                            season: Season(rawValue: defaults.integer(forKey: seasonKey)) ?? .summer,
+                            tuning: tuning)
     }
 
     func save() {

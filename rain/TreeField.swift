@@ -160,12 +160,14 @@ final class TreeField {
     // Overcast glow at the horizon, cool or warm; same values as the backdrop in Shaders.metal
     private static let skyCool = SIMD3<Float>(0.300, 0.320, 0.345)
     private static let skyWarm = SIMD3<Float>(0.360, 0.320, 0.270)
+    private static let windowGlow = SIMD3<Float>(1.0, 0.78, 0.50)   // as in Shaders.metal
     private static let barks: [SIMD3<Float>] = [
         SIMD3(0.040, 0.032, 0.026), SIMD3(0.055, 0.049, 0.044), SIMD3(0.030, 0.027, 0.025)
     ]
 
     private let season: Season
     private let detail: Float
+    private let tuning: Tuning
     private var rng: RandomGenerator
     private var trees: [Tree] = []
     private var falling: [FallingLeaf] = []
@@ -185,6 +187,7 @@ final class TreeField {
     private var backdropSeed: Float = 0
     private var daylight: Float = 1
     private var softness: Float = 0.004
+    private var nearLightX: Float = 0
     private var windDir: Float = 1
     private var windPhase = SIMD3<Float>(0, 0, 0)
 
@@ -196,15 +199,19 @@ final class TreeField {
             i < lamps.count ? SIMD4(lamps[i].foot.x, lamps[i].foot.y, lamps[i].power, 0) : .zero
         }
         let c = lamps.first?.color ?? .zero
-        return (foot(0), foot(1), SIMD4(c.x, c.y, c.z, 0))
+        var first = foot(0), second = foot(1)
+        first.w = nearLightX
+        second.w = tuning.nearLight
+        return (first, second, SIMD4(c.x, c.y, c.z, 0))
     }
     /// scene = trees, autumn, daylight, wind direction
     var modeParams: SIMD4<Float> { SIMD4(1, season == .autumn ? 1 : 0, daylight, windDir) }
 
-    init(seed: UInt64, season: Season, detail: Float) {
+    init(seed: UInt64, season: Season, detail: Float, tuning: Tuning = Tuning()) {
         self.rng = RandomGenerator(seed: seed)
         self.season = season
         self.detail = detail
+        self.tuning = tuning
         sprites.reserveCapacity(Self.maxSprites)
     }
 
@@ -278,11 +285,21 @@ final class TreeField {
         return sum
     }
 
-    /// A surface of the given colour with the lamplight added. Leaves pass light as well
-    /// as reflect it, so they glow in their own colour whichever side the lamp is on.
-    private func lit(_ color: SIMD3<Float>, at p: SIMD2<Float>, gain: Float) -> SIMD3<Float> {
+    /// Light spilling out of the window we are looking through. It reaches what is close
+    /// (`nearness` 0 far … 1 at the glass) and low in the view, and little else.
+    private func windowLight(at p: SIMD2<Float>, nearness: Float) -> SIMD3<Float> {
+        let d = (p - SIMD2(nearLightX, 1.15)) / 0.80
+        let f = 1 / (1 + simd_dot(d, d))
+        return Self.windowGlow * (tuning.nearLight * f * f * nearness * nearness.squareRoot())
+    }
+
+    /// A surface of the given colour with the lamplight and the light from the window
+    /// added. Leaves pass light as well as reflect it, so they glow in their own colour
+    /// whichever side the light is on.
+    private func lit(_ color: SIMD3<Float>, at p: SIMD2<Float>, gain: Float, nearness: Float) -> SIMD3<Float> {
         let peak = max(max(color.x, color.y), max(color.z, 1e-4))
-        return color + (color / peak) * lamplight(at: p) * gain
+        let light = lamplight(at: p) * gain + windowLight(at: p, nearness: nearness) * 0.08
+        return color + (color / peak) * light
     }
 
     // MARK: - Scene setup
@@ -305,7 +322,9 @@ final class TreeField {
         horizon = rng.range(0.60, 0.70)
         tint = rng.chance(0.35) ? rng.range(0.5, 1.0) : rng.range(0.0, 0.25)
         backdropSeed = rng.range(0, 100)
-        daylight = rng.range(0.42, 0.56) * (season == .autumn ? 0.84 : 1)   // bright leaves need less light
+        daylight = rng.range(0.15, 0.195) * (season == .autumn ? 0.84 : 1)   // bright leaves need less light
+        daylight *= tuning.ambient
+        nearLightX = aspect * rng.range(0.25, 0.75)
         softness = rng.range(0.0040, 0.0054)
         windDir = rng.chance(0.5) ? 1 : -1
         windPhase = SIMD3(rng.range(0, 6.283), rng.range(0, 6.283), rng.range(0, 6.283))
@@ -341,7 +360,7 @@ final class TreeField {
             let x = gaps.remove(at: Int(rng.unit() * Float(gaps.count)) % gaps.count)
             let foot = SIMD2(x, horizon + rng.range(0.09, 0.15))
             lamps.append(Lamp(head: foot - SIMD2(0, rng.range(0.27, 0.34)), foot: foot,
-                              color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2)))
+                              color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2) * tuning.lamps))
         }
         for i in lamps.indices {
             for _ in 0..<Int(260 * detail) {
@@ -585,7 +604,8 @@ final class TreeField {
             let jitter = SIMD3(rng.range(0.88, 1.12), rng.range(0.92, 1.08), rng.range(0.85, 1.15))
             var c = tree.leaves[i].color * jitter
             if tree.leaves[i].length > 0, rng.chance(0.18) { c *= glowing }
-            let lamped = lit(c * light * daylight, at: rest[i], gain: 0.13 + 0.20 * tree.leaves[i].depth)
+            let lamped = lit(c * light * daylight, at: rest[i], gain: 0.13 + 0.20 * tree.leaves[i].depth,
+                             nearness: style.parallax)
             tree.leaves[i].color = mix(lamped, fog, style.haze)
         }
         tree.leaves.sort { $0.depth < $1.depth }
@@ -672,7 +692,7 @@ final class TreeField {
                     let half = SIMD2(cos(lie), sin(lie) * 0.4) * length * 0.5
                     let width = length * (sp.palmate ? Self.palmateSpan : sp.slender) * rng.range(0.55, 0.9)
                     let shade = rng.range(0.45, 0.95) * daylight
-                    let c = mix(lit(mix(sp.leafA, sp.leafB, rng.unit()) * shade, at: p + SIMD2(0, -0.2), gain: 0.5), fog, style.haze)
+                    let c = mix(lit(mix(sp.leafA, sp.leafB, rng.unit()) * shade, at: p + SIMD2(0, -0.2), gain: 0.5, nearness: style.parallax), fog, style.haze)
                     let leaf = GPUSprite(a: SIMD4(p.x - half.x, p.y - half.y, p.x + half.x, p.y + half.y),
                                          b: SIMD4(width, width, tree.softness, 0.95),
                                          c: SIMD4(c.x, c.y, c.z, tree.parallax),
@@ -872,7 +892,8 @@ final class TreeField {
             for (i, n) in tree.nodes.enumerated() {
                 let opacity = min(1, n.r0 / thin)
                 guard opacity > 0.1 else { continue }
-                let bark = tree.bark + lamplight(at: (n.start + n.end) * 0.5) * 0.045
+                let mid = (n.start + n.end) * 0.5
+                let bark = tree.bark + lamplight(at: mid) * 0.045 + windowLight(at: mid, nearness: tree.parallax) * 0.015
                 emit(n.start, n.end, max(n.r0, thin), max(n.r1, thin), tree.softness, opacity,
                      bark, tree.parallax, Self.barkKind, tree.seed, foot: i == 0 && tree.rooted)
             }

@@ -19,8 +19,8 @@ struct Uniforms {
     float4 f; // parallax: street offset (uv), bokeh offset (glass units)
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 m; // scene (0 street, 1 trees), autumn, daylight, wind direction
-    float4 l0; // trees: first lamp, foot x, foot y, power, -
-    float4 l1; // trees: second lamp
+    float4 l0; // trees: first lamp, foot x, foot y, power | x of the light by the window
+    float4 l1; // trees: second lamp | strength of the light by the window
     float4 lc; // trees: colour of the lamps
 };
 struct DropInstance   { float4 a; float4 b; }; // a: x, y, radius, stretch
@@ -209,6 +209,9 @@ float3 proceduralPark(float2 g, float aspect, float4 P, float autumn, float ligh
     grass *= mix(1.0, 0.6, gy);
     grass = grassBlades(grass * 0.55, grass * 1.25, g, aspect, horizon, autumn, windDir, t, sk);
     grass *= 1.0 + lampColor * (lampPool(g, lamp0) + lampPool(g, lamp1)) * 3.0 / max(light, 0.05);
+    // light from the window we are looking through falls on the grass just outside
+    float2 wd = (g - float2(lamp0.w, 1.15)) / float2(0.75, 0.42);
+    grass *= 1.0 + float3(1.0, 0.78, 0.50) * lamp1.w * 0.8 / (max(light, 0.05) * pow(1.0 + dot(wd, wd), 2.0));
     float3 ground = mix(grass, glow * 0.55, 0.55 * exp(-gy * 7.0));
 
     col = mix(col, ground, smoothstep(horizon - 0.006, horizon + 0.006, y));

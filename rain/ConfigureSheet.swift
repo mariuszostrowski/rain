@@ -82,9 +82,11 @@ final class ConfigureSheetController: NSObject {
     }
 
     @objc private func confirm(_ sender: Any?) {
-        let settings = RainSettings(scene: SceneKind(rawValue: scenePopUp.indexOfSelectedItem) ?? .street,
-                                    season: Season(rawValue: seasonPopUp.indexOfSelectedItem) ?? .summer)
-        let changed = settings != RainSettings.load()
+        let stored = RainSettings.load()
+        var settings = stored
+        settings.scene = SceneKind(rawValue: scenePopUp.indexOfSelectedItem) ?? .street
+        settings.season = Season(rawValue: seasonPopUp.indexOfSelectedItem) ?? .summer
+        let changed = settings != stored
         settings.save()
         dismiss()
         if changed { onChange() }
