@@ -29,6 +29,9 @@ struct RainUniforms {
     var f: SIMD4<Float> // parallax: street offset (uv), bokeh offset (glass units)
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var m: SIMD4<Float> // scene (0 street, 1 trees), autumn, daylight, wind direction
+    var l0: SIMD4<Float> // trees: first lamp, foot x, foot y, power, -
+    var l1: SIMD4<Float> // trees: second lamp
+    var lc: SIMD4<Float> // trees: colour of the lamps
 }
 
 struct GPUDrop {
@@ -46,7 +49,7 @@ struct GPUSprite {
     var a: SIMD4<Float> // x0, y0, x1, y1
     var b: SIMD4<Float> // radius0, radius1, softness, opacity
     var c: SIMD4<Float> // r, g, b, parallax weight (0 far … 1 near)
-    var d: SIMD4<Float> // kind (0 clump, 1 oval leaf, 2 bark, 3 palmate leaf), seed, foot of a trunk, -
+    var d: SIMD4<Float> // kind (0 clump, 1 oval leaf, 2 bark, 3 palmate leaf, 4 light), seed, foot of a trunk, -
 }
 
 private enum Blend { case opaque, additive, premultiplied }
@@ -244,7 +247,9 @@ final class RainRenderer {
             e: trees?.sceneParams ?? bokeh.sceneParams,
             f: .zero,
             k: .zero,
-            m: trees?.modeParams ?? .zero)
+            m: trees?.modeParams ?? .zero,
+            l0: .zero, l1: .zero, lc: .zero)
+        if let trees { (u.l0, u.l1, u.lc) = trees.lampParams }
         let cam = cameraPosition()
         let street = -cam * Self.streetShift
         let lights = -cam * Self.bokehShift

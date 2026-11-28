@@ -31,6 +31,7 @@ final class TreeField {
     private static let ovalLeafKind: Float = 1
     private static let barkKind: Float = 2
     private static let palmateLeafKind: Float = 3
+    private static let lightKind: Float = 4         // seed 1: a lamp's disc, 0: its glow in the air
     /// Half-width of a palmate leaf's sprite over its length; its side lobes reach this far.
     private static let palmateSpan: Float = 0.66
 
@@ -90,6 +91,12 @@ final class TreeField {
         var rate: Float, phase: Float, seed: Float
     }
 
+    private struct Lamp {
+        var head: SIMD2<Float>, foot: SIMD2<Float>
+        var color: SIMD3<Float>
+        var power: Float
+    }
+
     private struct FallingLeaf {
         var p: SIMD2<Float>
         var speed: Float, length: Float
@@ -147,6 +154,9 @@ final class TreeField {
     private var trees: [Tree] = []
     private var falling: [FallingLeaf] = []
     private var glints: [Glint] = []
+    private var lamps: [Lamp] = []
+    private var windows: [SIMD4<Float>] = []    // x, y, radius, brightness
+    private var lampLayer = 0                   // lamps are drawn before this tree
     private var sprites: [GPUSprite] = []
     private var aspect: Float = 0
     private var time: Float = 0
@@ -162,6 +172,14 @@ final class TreeField {
 
     /// -, horizon, warm tint, backdrop seed — for the procedural park.
     var sceneParams: SIMD4<Float> { SIMD4(0, horizon, tint, backdropSeed) }
+    /// Lamps for the backdrop: foot x, foot y, power, - (two of them), and their colour.
+    var lampParams: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
+        func foot(_ i: Int) -> SIMD4<Float> {
+            i < lamps.count ? SIMD4(lamps[i].foot.x, lamps[i].foot.y, lamps[i].power, 0) : .zero
+        }
+        let c = lamps.first?.color ?? .zero
+        return (foot(0), foot(1), SIMD4(c.x, c.y, c.z, 0))
+    }
     /// scene = trees, autumn, daylight, wind direction
     var modeParams: SIMD4<Float> { SIMD4(1, season == .autumn ? 1 : 0, daylight, windDir) }
 
@@ -229,6 +247,26 @@ final class TreeField {
         return strength * (1 + turbulence)
     }
 
+    // MARK: - Lamplight
+
+    /// Light from the lamps arriving at a point, falling off quickly with distance.
+    private func lamplight(at p: SIMD2<Float>) -> SIMD3<Float> {
+        var sum = SIMD3<Float>(0, 0, 0)
+        for lamp in lamps {
+            let d = (p - lamp.head) / 0.14
+            let f = 1 / (1 + simd_dot(d, d))
+            sum += lamp.color * (lamp.power * f * f)
+        }
+        return sum
+    }
+
+    /// A surface of the given colour with the lamplight added. Leaves pass light as well
+    /// as reflect it, so they glow in their own colour whichever side the lamp is on.
+    private func lit(_ color: SIMD3<Float>, at p: SIMD2<Float>, gain: Float) -> SIMD3<Float> {
+        let peak = max(max(color.x, color.y), max(color.z, 1e-4))
+        return color + (color / peak) * lamplight(at: p) * gain
+    }
+
     // MARK: - Scene setup
 
     /// Same overcast glow as the horizon of the backdrop in Shaders.metal.
@@ -240,6 +278,8 @@ final class TreeField {
         trees.removeAll()
         falling.removeAll()
         glints.removeAll()
+        lamps.removeAll()
+        windows.removeAll()
 
         // A different stand of trees and a different sky every time the saver starts
         horizon = rng.range(0.60, 0.70)
@@ -251,15 +291,6 @@ final class TreeField {
         windPhase = SIMD3(rng.range(0, 6.283), rng.range(0, 6.283), rng.range(0, 6.283))
         let detail = self.detail
         func perTwig(_ n: Int) -> Int { max(2, Int(Float(n) * detail)) }
-
-        // A row in the distance, hazy and too far away to show single leaves
-        var x = rng.range(-0.10, 0.10)
-        while x < aspect + 0.1 {
-            trees.append(makeTree(base: SIMD2(x, horizon + rng.range(0.015, 0.05)),
-                                  Style(size: rng.range(0.27, 0.40), levels: 5, haze: rng.range(0.30, 0.42),
-                                        parallax: 0.1, softness: softness * 2, leavesPerTwig: perTwig(4))))
-            x += rng.range(0.20, 0.42)
-        }
 
         // The trees just outside the window, crowns filling the upper part of the view.
         // Oval-leaved and maple-leaved trees alternate, so both kinds are always there.
@@ -276,7 +307,39 @@ final class TreeField {
                                leafLength: size * (palmate ? 0.026 : 0.021),
                                leavesPerTwig: perTwig(palmate ? 5 : 7), palmate: palmate)))
         }
-        // the one standing furthest back is drawn first
+
+        // Lamps along a walk further back, already lit on a day this dark. They stand in
+        // the gaps between the near trunks and decide how everything around them is lit,
+        // so they are placed before any tree is grown.
+        var gaps: [Float] = []
+        let trunks = ([0] + near.map(\.base.x).sorted() + [aspect])
+        for i in 1..<trunks.count where trunks[i] - trunks[i - 1] > 0.22 {
+            gaps.append((trunks[i] + trunks[i - 1]) * 0.5 + rng.range(-0.04, 0.04))
+        }
+        let warm = rng.chance(0.6) ? SIMD3<Float>(1.0, 0.60, 0.26) : SIMD3<Float>(1.0, 0.80, 0.56)
+        for _ in 0..<min(gaps.count, 1 + (rng.chance(0.5) ? 1 : 0)) {
+            let x = gaps.remove(at: Int(rng.unit() * Float(gaps.count)) % gaps.count)
+            let foot = SIMD2(x, horizon + rng.range(0.09, 0.15))
+            lamps.append(Lamp(head: foot - SIMD2(0, rng.range(0.27, 0.34)), foot: foot,
+                              color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2)))
+        }
+        // and a few windows of houses beyond the trees
+        for _ in 0..<Int(rng.range(2, 6.99)) {
+            windows.append(SIMD4(rng.range(0, aspect), horizon - rng.range(0.004, 0.035),
+                                 rng.range(0.006, 0.010), rng.range(0.35, 1.0)))
+        }
+
+        // A row in the distance, hazy and too far away to show single leaves
+        var x = rng.range(-0.10, 0.10)
+        while x < aspect + 0.1 {
+            trees.append(makeTree(base: SIMD2(x, horizon + rng.range(0.015, 0.05)),
+                                  Style(size: rng.range(0.27, 0.40), levels: 5, haze: rng.range(0.30, 0.42),
+                                        parallax: 0.1, softness: softness * 2, leavesPerTwig: perTwig(4))))
+            x += rng.range(0.20, 0.42)
+        }
+        lampLayer = trees.count
+
+        // the near tree standing furthest back is drawn first
         for tree in near.sorted(by: { $0.base.y < $1.base.y }) {
             trees.append(makeTree(base: tree.base, tree.style))
         }
@@ -483,7 +546,8 @@ final class TreeField {
             let jitter = SIMD3(rng.range(0.88, 1.12), rng.range(0.92, 1.08), rng.range(0.85, 1.15))
             var c = tree.leaves[i].color * jitter
             if tree.leaves[i].length > 0, rng.chance(0.18) { c *= glowing }
-            tree.leaves[i].color = mix(c * light * daylight, fog, style.haze)
+            let lamped = lit(c * light * daylight, at: rest[i], gain: 0.13 + 0.20 * tree.leaves[i].depth)
+            tree.leaves[i].color = mix(lamped, fog, style.haze)
         }
         tree.leaves.sort { $0.depth < $1.depth }
         tree.backCount = tree.leaves.firstIndex { $0.depth >= 0.35 } ?? tree.leaves.count
@@ -569,7 +633,7 @@ final class TreeField {
                     let half = SIMD2(cos(lie), sin(lie) * 0.4) * length * 0.5
                     let width = length * (sp.palmate ? Self.palmateSpan : sp.slender) * rng.range(0.55, 0.9)
                     let shade = rng.range(0.45, 0.95) * daylight
-                    let c = mix(mix(sp.leafA, sp.leafB, rng.unit()) * shade, fog, style.haze)
+                    let c = mix(lit(mix(sp.leafA, sp.leafB, rng.unit()) * shade, at: p + SIMD2(0, -0.2), gain: 0.5), fog, style.haze)
                     let leaf = GPUSprite(a: SIMD4(p.x - half.x, p.y - half.y, p.x + half.x, p.y + half.y),
                                          b: SIMD4(width, width, tree.softness, 0.95),
                                          c: SIMD4(c.x, c.y, c.z, tree.parallax),
@@ -702,18 +766,42 @@ final class TreeField {
         }
     }
 
+    /// Lit windows of houses beyond the trees: small discs low on the horizon.
+    private func emitWindows() {
+        let color = SIMD3<Float>(1.0, 0.72, 0.42)
+        for w in windows {
+            let p = SIMD2(w.x, w.y)
+            emit(p, p, w.z, w.z, w.z * 0.35, 1, color * (w.w * 0.5 * daylight), 0, Self.lightKind, 1)
+        }
+    }
+
+    /// A lamp: its post, the out-of-focus disc of the lamp itself, and the glow it
+    /// makes in the wet air. Foliage drawn afterwards passes in front of it.
+    private func emitLamps() {
+        for lamp in lamps {
+            let c = lamp.color * lamp.power
+            emit(lamp.foot, lamp.head, 0.0045, 0.0035, softness, 1, SIMD3(0.006, 0.006, 0.007), 0.1, Self.clumpKind, 0)
+            emit(lamp.head, lamp.head, 0.24, 0.24, 0, 1, c * 0.030, 0.1, Self.lightKind, 0)
+            emit(lamp.head, lamp.head, 0.075, 0.075, 0, 1, c * 0.12, 0.1, Self.lightKind, 0)
+            emit(lamp.head, lamp.head, 0.014, 0.014, 0.005, 1, c * 2.4, 0.1, Self.lightKind, 1)
+        }
+    }
+
     private func emitAll() {
         sprites.removeAll(keepingCapacity: true)
 
-        for tree in trees {
+        emitWindows()
+        for (t, tree) in trees.enumerated() {
             let thin = tree.softness * 0.5   // wood thinner than the blur fades instead of shrinking
+            if t == lampLayer { emitLamps() }
             for sprite in tree.litter { push(sprite) }
             emitLeaves(tree, 0..<tree.backCount)
             for (i, n) in tree.nodes.enumerated() {
                 let opacity = min(1, n.r0 / thin)
                 guard opacity > 0.1 else { continue }
+                let bark = tree.bark + lamplight(at: (n.start + n.end) * 0.5) * 0.045
                 emit(n.start, n.end, max(n.r0, thin), max(n.r1, thin), tree.softness, opacity,
-                     tree.bark, tree.parallax, Self.barkKind, tree.seed, foot: i == 0 && tree.rooted)
+                     bark, tree.parallax, Self.barkKind, tree.seed, foot: i == 0 && tree.rooted)
             }
             for sprite in tree.apron { push(sprite) }
             emitLeaves(tree, tree.backCount..<tree.leaves.count)

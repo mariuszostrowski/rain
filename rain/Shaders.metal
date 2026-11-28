@@ -19,6 +19,9 @@ struct Uniforms {
     float4 f; // parallax: street offset (uv), bokeh offset (glass units)
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 m; // scene (0 street, 1 trees), autumn, daylight, wind direction
+    float4 l0; // trees: first lamp, foot x, foot y, power, -
+    float4 l1; // trees: second lamp
+    float4 lc; // trees: colour of the lamps
 };
 struct DropInstance   { float4 a; float4 b; }; // a: x, y, radius, stretch
 struct BokehInstance  { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
@@ -164,7 +167,14 @@ float3 grassBlades(float3 soil, float3 grass, float2 g, float aspect, float hori
 
 // Backdrop for the trees: a dark overcast sky, distant woods and wet grass.
 // P = -, horizon, warm tint, seed.
-float3 proceduralPark(float2 g, float aspect, float4 P, float autumn, float light, float windDir, float t) {
+// Lamplight lying on the ground around the foot of a lamp, seen at a shallow angle.
+float lampPool(float2 g, float4 lamp) {
+    float2 d = (g - lamp.xy - float2(0.0, 0.02)) / float2(0.22, 0.055);
+    return lamp.z / pow(1.0 + dot(d, d), 1.5);
+}
+
+float3 proceduralPark(float2 g, float aspect, float4 P, float autumn, float light, float windDir, float t,
+                      float4 lamp0, float4 lamp1, float3 lampColor) {
     float horizon = P.y;
     float tint = P.z;
     float sk = P.w;
@@ -198,6 +208,7 @@ float3 proceduralPark(float2 g, float aspect, float4 P, float autumn, float ligh
     grass *= 0.55 + 0.9 * fbm(gp * float2(2.4, 1.1) + sk + 5.0, 4);
     grass *= mix(1.0, 0.6, gy);
     grass = grassBlades(grass * 0.55, grass * 1.25, g, aspect, horizon, autumn, windDir, t, sk);
+    grass *= 1.0 + lampColor * (lampPool(g, lamp0) + lampPool(g, lamp1)) * 3.0 / max(light, 0.05);
     float3 ground = mix(grass, glow * 0.55, 0.55 * exp(-gy * 7.0));
 
     col = mix(col, ground, smoothstep(horizon - 0.006, horizon + 0.006, y));
@@ -219,7 +230,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     float2 uvS = (in.uv - 0.5) / U.k.w + 0.5 + U.f.xy;   // parallax: far street
     float2 g = float2(uvS.x * aspect, uvS.y);
     float3 col;
-    if (U.m.x > 0.5)      col = proceduralPark(g, aspect, U.e, U.m.y, U.m.z, U.m.w, U.a.y);
+    if (U.m.x > 0.5)      col = proceduralPark(g, aspect, U.e, U.m.y, U.m.z, U.m.w, U.a.y, U.l0, U.l1, U.lc.rgb);
     else if (U.c.y > 0.5) col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
     else                  col = proceduralStreet(g, aspect, U.e);
     return float4(col, 1.0);
@@ -234,7 +245,7 @@ struct SpriteVOut {
     float2 radii [[flat]];
     float softness [[flat]];
     float4 color [[flat]];        // rgb, opacity
-    float3 kind [[flat]];         // 0 clump, 1 oval leaf, 2 bark, 3 palmate leaf | seed | foot of a trunk
+    float3 kind [[flat]];         // 0 clump, 1 oval leaf, 2 bark, 3 palmate leaf, 4 light | seed | foot of a trunk
 };
 
 // Branches, leaves and clumps of foliage, drawn back to front.
@@ -276,6 +287,13 @@ fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
     float3 col = in.color.rgb;
     float d;
 
+    if (kind > 3.5) {
+        // light, added to whatever is behind it: the disc of a lamp, or its glow in wet air
+        float rr = length(in.local - float2(t * in.length, 0.0)) / r;
+        float disc = (1.0 - smoothstep(1.0 - in.softness / r, 1.0 + in.softness / r, rr)) * (0.8 + 0.25 * rr * rr);
+        float halo = exp(-rr * rr * 3.5) * (1.0 - smoothstep(0.85, 1.0, rr));
+        return float4(col * (seed > 0.5 ? disc : halo), 0.0);
+    }
     if (kind > 2.5) {
         // a maple or sweetgum leaf: five pointed lobes fanning out from the top of the stalk
         const float2 axes[5] = { float2(1.0, 0.0), float2(0.5817, 0.8134), float2(0.5817, -0.8134),
