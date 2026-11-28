@@ -97,6 +97,22 @@ final class TreeField {
         var power: Float
     }
 
+    /// Rain is only seen where it falls through lamplight.
+    private struct Streak {
+        var lamp: Int
+        var dx: Float               // sideways from the lamp
+        var phase: Float, speed: Float
+        var length: Float, radius: Float, gain: Float
+        var front: Bool             // nearer than the trees by the window
+    }
+
+    /// A bank of mist lying between the distant row and the nearer trees.
+    private struct Mist {
+        var x: Float, y: Float
+        var halfWidth: Float, radius: Float
+        var opacity: Float, drift: Float
+    }
+
     private struct FallingLeaf {
         var p: SIMD2<Float>
         var speed: Float, length: Float
@@ -155,6 +171,8 @@ final class TreeField {
     private var falling: [FallingLeaf] = []
     private var glints: [Glint] = []
     private var lamps: [Lamp] = []
+    private var streaks: [Streak] = []
+    private var mist: [Mist] = []
     private var windows: [SIMD4<Float>] = []    // x, y, radius, brightness
     private var lampLayer = 0                   // lamps are drawn before this tree
     private var sprites: [GPUSprite] = []
@@ -279,6 +297,8 @@ final class TreeField {
         falling.removeAll()
         glints.removeAll()
         lamps.removeAll()
+        streaks.removeAll()
+        mist.removeAll()
         windows.removeAll()
 
         // A different stand of trees and a different sky every time the saver starts
@@ -322,6 +342,25 @@ final class TreeField {
             let foot = SIMD2(x, horizon + rng.range(0.09, 0.15))
             lamps.append(Lamp(head: foot - SIMD2(0, rng.range(0.27, 0.34)), foot: foot,
                               color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2)))
+        }
+        for i in lamps.indices {
+            for _ in 0..<Int(260 * detail) {
+                let front = rng.chance(0.35)
+                streaks.append(Streak(lamp: i, dx: rng.range(-0.30, 0.30),
+                                      phase: rng.unit(), speed: rng.range(0.9, 1.7) * (front ? 1.3 : 1),
+                                      length: rng.range(0.025, 0.055) * (front ? 1.4 : 1),
+                                      radius: rng.range(0.0004, 0.0007),
+                                      gain: rng.range(0.25, 1.0), front: front))
+            }
+        }
+        // mist hanging over the grass and drifting through the trunks further back
+        for _ in 0..<8 {
+            let low = rng.chance(0.5)
+            mist.append(Mist(x: rng.range(0, aspect),
+                             y: horizon + (low ? rng.range(0.0, 0.06) : rng.range(-0.22, -0.03)),
+                             halfWidth: rng.range(0.25, 0.60), radius: low ? rng.range(0.025, 0.05) : rng.range(0.05, 0.10),
+                             opacity: low ? rng.range(0.16, 0.28) : rng.range(0.08, 0.17),
+                             drift: rng.range(0.004, 0.012)))
         }
         // and a few windows of houses beyond the trees
         for _ in 0..<Int(rng.range(2, 6.99)) {
@@ -787,13 +826,47 @@ final class TreeField {
         }
     }
 
+    /// Soft banks of mist, the colour of the horizon, moving slowly with the wind.
+    private func emitMist() {
+        let color = hazeColor
+        let span = aspect + 1.4
+        for m in mist {
+            var x = m.x + windDir * m.drift * time + 0.7
+            x = x - span * (x / span).rounded(.down) - 0.7
+            emit(SIMD2(x - m.halfWidth, m.y), SIMD2(x + m.halfWidth, m.y), m.radius, m.radius,
+                 m.radius * 0.95, m.opacity, color, 0.2, Self.clumpKind, 0)
+        }
+    }
+
+    /// Rain falling through the light of the lamps, slanted by the wind. Each streak is
+    /// as bright as the light it is passing through, and invisible outside it.
+    private func emitRain(front: Bool) {
+        let top: Float = -0.24, span: Float = 0.58
+        let slant = windDir * 0.14
+        for s in streaks where s.front == front {
+            let lamp = lamps[s.lamp]
+            let fall = s.phase + time * s.speed / span
+            let dy = top + (fall - fall.rounded(.down)) * span
+            let p = lamp.head + SIMD2(s.dx + slant * dy, dy)
+            let d = (p - lamp.head) / 0.10
+            let f = 1 / pow(1 + simd_dot(d, d), 1.5)
+            guard f > 0.02 else { continue }
+            emit(p, p + SIMD2(slant, 1) * s.length, s.radius, s.radius, 0, 1,
+                 lamp.color * (lamp.power * f * s.gain * 0.50), front ? 1 : 0.1, Self.lightKind, 0)
+        }
+    }
+
     private func emitAll() {
         sprites.removeAll(keepingCapacity: true)
 
         emitWindows()
         for (t, tree) in trees.enumerated() {
             let thin = tree.softness * 0.5   // wood thinner than the blur fades instead of shrinking
-            if t == lampLayer { emitLamps() }
+            if t == lampLayer {
+                emitMist()
+                emitLamps()
+                emitRain(front: false)
+            }
             for sprite in tree.litter { push(sprite) }
             emitLeaves(tree, 0..<tree.backCount)
             for (i, n) in tree.nodes.enumerated() {
@@ -807,6 +880,7 @@ final class TreeField {
             emitLeaves(tree, tree.backCount..<tree.leaves.count)
         }
 
+        emitRain(front: true)
         for f in falling {
             let s = time * f.rate + f.phase
             let half = SIMD2(cos(s * 1.7), sin(s * 1.7)) * f.length * 0.5
