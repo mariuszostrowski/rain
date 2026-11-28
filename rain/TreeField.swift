@@ -21,7 +21,10 @@ final class TreeField {
     static let maxSprites = 98_304
     /// Daylight scatters far more in the mist than street lights do, so the
     /// condensation is kept a little thinner than at night.
-    static let fogStrength: Float = 0.8
+    static let fogStrength: Float = 0.9
+    /// Blur applied to the whole scene, as a fraction of its height. The camera is focused
+    /// on the glass, so nothing outside is sharp; leaves stay recognisable, not crisp.
+    static let defocus: Float = 0.0030
 
     // Sprite kinds, matching spriteFragment in Shaders.metal
     private static let clumpKind: Float = 0
@@ -75,6 +78,16 @@ final class TreeField {
         var softness: Float
         var seed: Float
         var leafKind: Float
+    }
+
+    /// A chink of sky between the leaves or a wet leaf catching the light: out of focus
+    /// it becomes a soft disc, like the lights of the street scene.
+    private struct Glint {
+        var tree: Int, node: Int
+        var offset: SIMD2<Float>
+        var radius: Float, power: Float
+        var color: SIMD3<Float>
+        var rate: Float, phase: Float, seed: Float
     }
 
     private struct FallingLeaf {
@@ -133,6 +146,7 @@ final class TreeField {
     private var rng: RandomGenerator
     private var trees: [Tree] = []
     private var falling: [FallingLeaf] = []
+    private var glints: [Glint] = []
     private var sprites: [GPUSprite] = []
     private var aspect: Float = 0
     private var time: Float = 0
@@ -167,6 +181,25 @@ final class TreeField {
         for t in trees.indices { sway(&trees[t], dt: dt) }
         updateFalling(dt: dt)
         emitAll()
+    }
+
+    /// The highlights, for the bokeh pass. They ride on the twigs and come and go as
+    /// the foliage moves across them, faster when the wind is up.
+    func writeLights(into p: UnsafeMutablePointer<GPUBokeh>, capacity: Int) -> Int {
+        var n = 0
+        for g in glints where n < capacity {
+            let node = trees[g.tree].nodes[g.node]
+            let w = min(node.wind, 1.5)
+            var flicker = 0.5 + 0.5 * sin(time * g.rate * (0.6 + 0.8 * w) + g.phase)
+            flicker *= 0.6 + 0.4 * sin(time * g.rate * 2.7 + g.phase * 1.9)
+            let intensity = g.power * daylight * flicker * flicker * 2.2
+            guard intensity > 0.004 else { continue }
+            let c = node.end + g.offset
+            p[n] = GPUBokeh(a: SIMD4(c.x, c.y, g.radius, intensity),
+                            b: SIMD4(g.color.x, g.color.y, g.color.z, g.seed))
+            n += 1
+        }
+        return n
     }
 
     func write(into p: UnsafeMutablePointer<GPUSprite>, capacity: Int) -> Int {
@@ -206,13 +239,14 @@ final class TreeField {
     private func build() {
         trees.removeAll()
         falling.removeAll()
+        glints.removeAll()
 
         // A different stand of trees and a different sky every time the saver starts
         horizon = rng.range(0.60, 0.70)
         tint = rng.chance(0.35) ? rng.range(0.5, 1.0) : rng.range(0.0, 0.25)
         backdropSeed = rng.range(0, 100)
-        daylight = rng.range(0.42, 0.56)
-        softness = rng.range(0.0030, 0.0042)
+        daylight = rng.range(0.42, 0.56) * (season == .autumn ? 0.84 : 1)   // bright leaves need less light
+        softness = rng.range(0.0040, 0.0054)
         windDir = rng.chance(0.5) ? 1 : -1
         windPhase = SIMD3(rng.range(0, 6.283), rng.range(0, 6.283), rng.range(0, 6.283))
         let detail = self.detail
@@ -263,6 +297,27 @@ final class TreeField {
         if season == .autumn {
             for _ in 0..<Int(rng.range(14, 30) * detail) {
                 falling.append(newFallingLeaf(anywhere: true))
+            }
+        }
+
+        // Highlights in the crowns: sky showing through, cool, or light caught by a leaf
+        let sky = hazeColor / max(daylight, 1e-3)
+        let disc = rng.range(0.020, 0.030)
+        for t in trees.indices {
+            let tree = trees[t]
+            let near = tree.parallax > 0.3
+            let twigs = tree.leaves.indices.filter { tree.leaves[$0].length > 0 || !near }
+            guard !twigs.isEmpty else { continue }
+            for _ in 0..<Int((near ? 34 : 5) * max(detail, 0.6)) {
+                let leaf = tree.leaves[twigs[Int(rng.unit() * Float(twigs.count)) % twigs.count]]
+                let lit = rng.chance(0.55)
+                let hue = leaf.color / max(max(leaf.color.x, leaf.color.y), max(leaf.color.z, 1e-4))
+                glints.append(Glint(tree: t, node: leaf.node,
+                                    offset: SIMD2(rng.range(-1, 1), rng.range(-1, 1)) * disc,
+                                    radius: disc * (near ? rng.range(0.7, 1.25) : rng.range(0.35, 0.55)),
+                                    power: (near ? 1 : 0.45) * rng.range(0.05, 0.14),
+                                    color: lit ? hue : sky,
+                                    rate: rng.range(0.5, 1.6), phase: rng.range(0, 6.283), seed: rng.unit()))
             }
         }
 

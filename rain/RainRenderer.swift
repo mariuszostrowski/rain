@@ -5,6 +5,7 @@
 //  Frame pipeline:
 //   1. scene     – night street (photo or procedural) + procedural bokeh,
 //                  or a row of trees drawn as soft sprites                  (½ res, HDR)
+//                  trees are then put slightly out of focus as a whole     (½ res, MPS)
 //   2. blur      – heavy gaussian of the scene, seen through condensation  (⅙ res, MPS)
 //   3. water     – drops splatted as metaballs: R = height, G = height·radius (½ res)
 //   4. fog       – persistent condensation map: R = fog, G = wetness       (½ res, ping-pong)
@@ -82,6 +83,8 @@ final class RainRenderer {
     private let inFlight = DispatchSemaphore(value: RainRenderer.framesInFlight)
 
     private var sceneTex: MTLTexture?
+    private var softTex: MTLTexture?        // trees only: the scene after defocus
+    private var defocus: MPSImageGaussianBlur?
     private var smallTex: MTLTexture?
     private var blurTex: MTLTexture?
     private var waterTex: MTLTexture?
@@ -224,6 +227,9 @@ final class RainRenderer {
             spriteCount = trees.write(
                 into: spriteBuffers[bufferIndex].contents().bindMemory(to: GPUSprite.self, capacity: TreeField.maxSprites),
                 capacity: TreeField.maxSprites)
+            lightCount = trees.writeLights(
+                into: bokehBuffer.contents().bindMemory(to: GPUBokeh.self, capacity: Self.maxLights),
+                capacity: Self.maxLights)
         } else {
             lightCount = bokeh.write(
                 into: bokehBuffer.contents().bindMemory(to: GPUBokeh.self, capacity: Self.maxLights),
@@ -244,6 +250,12 @@ final class RainRenderer {
         let lights = -cam * Self.bokehShift
         let pane = -cam * Self.glassShift
         u.f = SIMD4(street.x, street.y, lights.x * aspect, lights.y)
+        if trees != nil {
+            // highlights in the foliage drift with the trees they sit in
+            let drift = cam * Self.streetShift * 2.2
+            u.f.z = drift.x * aspect
+            u.f.w = drift.y
+        }
         // Each layer is zoomed just enough that its edges never come into view
         u.k = SIMD4(pane.x, pane.y, 1 + 2.2 * Self.glassShift, 1 + 2.2 * Self.streetShift)
         needsFogInit = false
@@ -263,23 +275,29 @@ final class RainRenderer {
             enc.setFragmentTexture(photo, index: 0)
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            if lightCount > 0 {
-                enc.setRenderPipelineState(bokehPipeline)
-                enc.setVertexBuffer(bokehBuffer, offset: 0, index: 0)
-                enc.setVertexBytes(&u, length: uSize, index: 1)
-                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lightCount)
-            }
             if spriteCount > 0 {
                 enc.setRenderPipelineState(spritePipeline)
                 enc.setVertexBuffer(spriteBuffers[bufferIndex], offset: 0, index: 0)
                 enc.setVertexBytes(&u, length: uSize, index: 1)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: spriteCount)
             }
+            if lightCount > 0 {
+                enc.setRenderPipelineState(bokehPipeline)
+                enc.setVertexBuffer(bokehBuffer, offset: 0, index: 0)
+                enc.setVertexBytes(&u, length: uSize, index: 1)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lightCount)
+            }
             enc.endEncoding()
         }
 
         // 2. Heavy blur for the condensation layer
-        scaler.encode(commandBuffer: cb, sourceTexture: sceneTex, destinationTexture: smallTex)
+        // The street is nothing but out-of-focus lights; the trees get their defocus here.
+        var viewTex = sceneTex
+        if let defocus, let softTex {
+            defocus.encode(commandBuffer: cb, sourceTexture: sceneTex, destinationTexture: softTex)
+            viewTex = softTex
+        }
+        scaler.encode(commandBuffer: cb, sourceTexture: viewTex, destinationTexture: smallTex)
         gaussian.encode(commandBuffer: cb, sourceTexture: smallTex, destinationTexture: blurTex)
 
         // 3. Water height field
@@ -311,7 +329,7 @@ final class RainRenderer {
         if let enc = beginPass(cb, drawable.texture, clear: nil) {
             enc.setRenderPipelineState(compositePipeline)
             enc.setFragmentBytes(&u, length: uSize, index: 0)
-            enc.setFragmentTexture(sceneTex, index: 0)
+            enc.setFragmentTexture(viewTex, index: 0)
             enc.setFragmentTexture(blurTex, index: 1)
             enc.setFragmentTexture(waterTex, index: 2)
             enc.setFragmentTexture(fogDst, index: 3)
@@ -357,6 +375,12 @@ final class RainRenderer {
         let sw = max(1, width / 6), sh = max(1, height / 6)
 
         sceneTex = makeTexture(.rgba16Float, hw, hh, [.renderTarget, .shaderRead])
+        if trees != nil {
+            softTex = makeTexture(.rgba16Float, hw, hh, [.shaderRead, .shaderWrite])
+            let d = MPSImageGaussianBlur(device: device, sigma: max(1.0, Float(hh) * TreeField.defocus))
+            d.edgeMode = .clamp
+            defocus = d
+        }
         smallTex = makeTexture(.rgba16Float, sw, sh, [.shaderRead, .shaderWrite])
         blurTex = makeTexture(.rgba16Float, sw, sh, [.shaderRead, .shaderWrite])
         waterTex = makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead])
