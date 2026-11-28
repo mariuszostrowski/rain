@@ -22,6 +22,7 @@ final class ConfigureSheetController: NSObject {
                          styleMask: [.titled],
                          backing: .buffered,
                          defer: true)
+        window.isReleasedWhenClosed = false
         super.init()
 
         scenePopUp.addItems(withTitles: SceneKind.allCases.map(\.title))
@@ -93,11 +94,15 @@ final class ConfigureSheetController: NSObject {
         dismiss()
     }
 
+    /// System Settings shows the sheet from another process and must be told that it
+    /// has ended. Depending on the macOS version the window has a sheet parent or was
+    /// started through the old application-modal API.
     private func dismiss() {
         if let parent = window.sheetParent {
             parent.endSheet(window)
         } else {
-            window.close()
+            NSApp.endSheet(window)
         }
+        window.orderOut(nil)
     }
 }

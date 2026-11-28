@@ -28,10 +28,10 @@ The bokeh is modelled on real optics. The discs are polygonal, with brighter rim
 
 A second scene swaps the night street for a rainy day outdoors: a stand of trees behind the same fogged-up glass, swaying as gusts roll through.
 
-- every tree is grown as a branching skeleton and bends from the trunk outwards, so thick limbs barely move while the twigs and leaves are never still
-- leaves tremble and flash their paler undersides when a gust arrives
+- every tree is grown as a branching skeleton, and each limb is a spring that the gusts push against: trunks lean a little, boughs rock, twigs whip about and settle again in the lulls
+- the trees by the window carry single leaves, oval on some and five-pointed like maple or sweetgum on others, that stream downwind in a gust and flash their paler undersides
 - in **summer** the crowns are full and green
-- in **autumn** they turn gold, orange and red, some trees have already thinned out, and leaves drift down onto the grass
+- in **autumn** they turn gold, orange and red, some trees have already thinned out, leaves drift down, and what has fallen lies pooled around each trunk
 
 Like the street, the trees are out of focus (the camera looks at the glass) and each run grows a new stand under a different sky.
 

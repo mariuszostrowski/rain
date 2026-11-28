@@ -27,7 +27,7 @@ struct RainUniforms {
     var e: SIMD4<Float> // vanishX fraction, horizon, haze warmth, skyline seed
     var f: SIMD4<Float> // parallax: street offset (uv), bokeh offset (glass units)
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
-    var m: SIMD4<Float> // scene (0 street, 1 trees), autumn, daylight, -
+    var m: SIMD4<Float> // scene (0 street, 1 trees), autumn, daylight, wind direction
 }
 
 struct GPUDrop {
@@ -40,11 +40,12 @@ struct GPUBokeh {
     var b: SIMD4<Float> // r, g, b, seed
 }
 
-/// A soft-edged tapered capsule; a disc when both ends coincide.
+/// A soft-edged shape along an axis: a clump of foliage, a single leaf or a length of bark.
 struct GPUSprite {
     var a: SIMD4<Float> // x0, y0, x1, y1
     var b: SIMD4<Float> // radius0, radius1, softness, opacity
     var c: SIMD4<Float> // r, g, b, parallax weight (0 far … 1 near)
+    var d: SIMD4<Float> // kind (0 clump, 1 oval leaf, 2 bark, 3 palmate leaf), seed, foot of a trunk, -
 }
 
 private enum Blend { case opaque, additive, premultiplied }

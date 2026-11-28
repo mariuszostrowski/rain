@@ -1,0 +1,20 @@
+#!/bin/sh
+# Builds Rain.saver and runs it in a window, without installing it.
+#   tools/preview.sh            build and open the preview
+# Keys in the window: 1 street, 2 summer trees, 3 autumn trees, R new scene, O options, F full screen.
+set -e
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="${TMPDIR:-/tmp}/rain-preview"
+mkdir -p "$out"
+
+echo "Building Rain.saver…"
+xcodebuild -project "$root/rain.xcodeproj" -scheme rain -configuration Release \
+    -derivedDataPath "$out/build" build 2>&1 | grep -E "error|warning: |BUILD" || true
+saver="$out/build/Build/Products/Release/Rain.saver"
+[ -d "$saver" ] || { echo "Build failed: no Rain.saver"; exit 1; }
+
+if [ ! -x "$out/Preview" ] || [ "$root/tools/Preview.swift" -nt "$out/Preview" ]; then
+    echo "Building the preview window…"
+    xcrun swiftc -O -o "$out/Preview" "$root/tools/Preview.swift" -framework AppKit -framework ScreenSaver
+fi
+exec "$out/Preview" "$saver"

@@ -8,6 +8,7 @@
 import ScreenSaver
 import QuartzCore
 import Metal
+import os
 
 @objc(RainView)
 final class RainView: ScreenSaverView {
@@ -20,9 +21,12 @@ final class RainView: ScreenSaverView {
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
     private var halted = false
-    private lazy var configureController = ConfigureSheetController { [weak self] in
-        self?.settingsChanged()
-    }
+    private var configureController: ConfigureSheetController?
+
+    // Options sheet bookkeeping, shared by all views in this host process
+    private static var sheetRequests = 0
+    private static var lastSheetRequest: CFTimeInterval = 0
+    private static var lastSheet: NSWindow?
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
@@ -146,9 +150,46 @@ final class RainView: ScreenSaverView {
 
     override var hasConfigureSheet: Bool { true }
 
+    /// System Settings runs the sheet properly only the first time it asks a host process
+    /// for one. On later clicks of Options it still asks, and reports nothing wrong, but the
+    /// sheet never reaches the screen, unless this process has just put a window of its
+    /// own in front. So every request after the first is primed with an invisible window.
     override var configureSheet: NSWindow? {
-        configureController.reload()
-        return configureController.window
+        let now = CACurrentMediaTime()
+        if now - Self.lastSheetRequest < 1.0, let sheet = Self.lastSheet {
+            return sheet            // asked twice for the same click
+        }
+        Self.lastSheetRequest = now
+        Self.sheetRequests += 1
+
+        if Self.sheetRequests > 1 {
+            let primer = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 140),
+                                 styleMask: [.titled], backing: .buffered, defer: true)
+            primer.isReleasedWhenClosed = false
+            primer.alphaValue = 0
+            primer.ignoresMouseEvents = true
+            primer.level = .modalPanel
+            primer.hidesOnDeactivate = false
+            primer.center()
+            NSApp.activate(ignoringOtherApps: true)
+            primer.makeKeyAndOrderFront(nil)
+            primer.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { primer.orderOut(nil) }
+        }
+
+        let controller = ConfigureSheetController { [weak self] in self?.settingsChanged() }
+        controller.reload()
+        configureController = controller
+        Self.lastSheet = controller.window
+
+        let request = Self.sheetRequests
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            let w = controller.window
+            os_log("Rain options request %{public}d: visible=%{public}d onScreen=%{public}d parent=%{public}d frame=%{public}@",
+                   request, w.isVisible ? 1 : 0, w.occlusionState.contains(.visible) ? 1 : 0,
+                   w.sheetParent == nil ? 0 : 1, NSStringFromRect(w.frame))
+        }
+        return controller.window
     }
 
     /// Running views rebuild their renderer, so the preview shows the new scene at once.
