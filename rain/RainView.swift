@@ -20,6 +20,9 @@ final class RainView: ScreenSaverView {
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
     private var halted = false
+    private lazy var configureController = ConfigureSheetController { [weak self] in
+        self?.settingsChanged()
+    }
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
@@ -123,7 +126,8 @@ final class RainView: ScreenSaverView {
         updateDrawableSize()
         renderer = RainRenderer(layer: metalLayer,
                                 bundle: Bundle(for: RainView.self),
-                                isPreview: isPreview)
+                                isPreview: isPreview,
+                                settings: RainSettings.load())
     }
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
@@ -140,6 +144,15 @@ final class RainView: ScreenSaverView {
 
     // MARK: - Options
 
-    override var hasConfigureSheet: Bool { false }
-    override var configureSheet: NSWindow? { nil }
+    override var hasConfigureSheet: Bool { true }
+
+    override var configureSheet: NSWindow? {
+        configureController.reload()
+        return configureController.window
+    }
+
+    /// Running views rebuild their renderer, so the preview shows the new scene at once.
+    private func settingsChanged() {
+        for view in Self.instances.allObjects { view.renderer = nil }
+    }
 }

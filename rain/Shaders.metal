@@ -18,9 +18,11 @@ struct Uniforms {
     float4 e; // vanishX fraction, horizon, haze warmth, skyline seed
     float4 f; // parallax: street offset (uv), bokeh offset (glass units)
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
+    float4 m; // scene (0 street, 1 trees), autumn, daylight, -
 };
-struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
-struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
+struct DropInstance   { float4 a; float4 b; }; // a: x, y, radius, stretch
+struct BokehInstance  { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
+struct SpriteInstance { float4 a; float4 b; float4 c; }; // a: x0, y0, x1, y1 | b: r0, r1, softness, opacity | c: rgb, parallax
 
 constant float2 kQuad[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };
 
@@ -115,6 +117,54 @@ float3 proceduralStreet(float2 g, float aspect, float4 P) {
     return mix(col, asphalt, road);
 }
 
+// Backdrop for the trees: an overcast sky, distant woods, wet grass and a path.
+// With trees mode, P = path x (fraction), horizon, warm tint, seed.
+float3 proceduralPark(float2 g, float aspect, float4 P, float autumn, float light, float t) {
+    float horizon = P.y;
+    float tint = P.z;
+    float sk = P.w;
+    float y = g.y;
+
+    // sky: heavy cloud overhead, brightest just above the horizon
+    float3 zenith = mix(float3(0.26, 0.30, 0.36), float3(0.34, 0.31, 0.30), tint);
+    float3 glow = mix(float3(0.80, 0.84, 0.88), float3(0.95, 0.84, 0.70), tint);
+    float3 sky = mix(zenith, glow, pow(saturate(y / horizon), 1.6));
+    sky *= 0.72 + 0.5 * fbm(float2(g.x * 0.9 + t * 0.012 + sk, y * 2.2 - sk), 4);
+    float3 col = sky;
+
+    // two ranks of distant woods, fading into the haze, their tops stirring in the wind
+    float3 leaf = mix(float3(0.060, 0.125, 0.050), float3(0.300, 0.170, 0.055), autumn);
+    float sx = g.x + 0.004 * sin(t * 0.8 + g.x * 6.0);
+    float ridge1 = horizon - 0.035 - 0.085 * fbm(float2(sx * 2.6 + sk, 1.7), 4);
+    float3 woods1 = mix(leaf, glow * 0.9, 0.62) * (0.8 + 0.4 * fbm(g * float2(9.0, 6.0) + sk, 3));
+    col = mix(col, woods1, smoothstep(ridge1 - 0.012, ridge1 + 0.012, y));
+    float ridge2 = horizon - 0.008 - 0.050 * fbm(float2(sx * 4.3 + sk + 20.0, 5.1), 4);
+    float3 woods2 = mix(leaf, glow * 0.9, 0.36) * (0.75 + 0.5 * fbm(g * float2(13.0, 8.0) + sk + 9.0, 3));
+    col = mix(col, woods2, smoothstep(ridge2 - 0.010, ridge2 + 0.010, y));
+
+    // ground: wet grass receding into the haze, strewn with fallen leaves in autumn
+    float gy = saturate((y - horizon) / (1.0 - horizon));
+    float2 gp = float2((g.x - aspect * 0.5) / (gy + 0.06), 1.0 / (gy + 0.06));   // perspective
+    float3 grass = mix(float3(0.045, 0.085, 0.026), float3(0.075, 0.066, 0.028), autumn);
+    float litter = autumn * 0.85 * smoothstep(0.38, 0.66, fbm(gp * float2(1.6, 0.9) + sk, 4));
+    grass = mix(grass, float3(0.230, 0.110, 0.030), litter);
+    grass *= 0.55 + 0.9 * fbm(gp * float2(2.4, 1.1) + sk + 5.0, 4);
+    grass *= mix(1.0, 0.6, gy);
+
+    // a wet path winding away, mirroring the sky
+    float centre = aspect * (P.x + (0.5 - P.x) * gy * 0.6) + 0.05 * sin(gy * 3.0 + sk);
+    float width = 0.006 + 0.11 * gy;
+    float path = 1.0 - smoothstep(width * 0.55, width, abs(g.x - centre));
+    float3 pathCol = float3(0.040, 0.038, 0.036)
+                   + glow * 0.13 * smoothstep(0.30, 0.75, fbm(gp * float2(1.1, 0.5) + sk + 31.0, 3));
+    pathCol = mix(pathCol, float3(0.200, 0.100, 0.030), litter * 0.6);
+    float3 ground = mix(grass, pathCol, path);
+    ground = mix(ground, glow * 0.55, 0.55 * exp(-gy * 7.0));
+
+    col = mix(col, ground, smoothstep(horizon - 0.006, horizon + 0.006, y));
+    return col * light;
+}
+
 float3 photoSample(texture2d<float> photo, sampler s, float2 uv, float viewAspect, float photoAspect) {
     float2 p = uv - 0.5;
     if (viewAspect > photoAspect) p.y *= photoAspect / viewAspect;
@@ -129,10 +179,57 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     float aspect = U.a.x;
     float2 uvS = (in.uv - 0.5) / U.k.w + 0.5 + U.f.xy;   // parallax: far street
     float2 g = float2(uvS.x * aspect, uvS.y);
-    float3 col = U.c.y > 0.5
-        ? photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z
-        : proceduralStreet(g, aspect, U.e);
+    float3 col;
+    if (U.m.x > 0.5)      col = proceduralPark(g, aspect, U.e, U.m.y, U.m.z, U.a.y);
+    else if (U.c.y > 0.5) col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
+    else                  col = proceduralStreet(g, aspect, U.e);
     return float4(col, 1.0);
+}
+
+// ───────────────────────── trees ─────────────────────────
+
+struct SpriteVOut {
+    float4 position [[position]];
+    float2 local;                 // along the axis from end 0, and across it
+    float length [[flat]];
+    float2 radii [[flat]];
+    float softness [[flat]];
+    float4 color [[flat]];        // rgb, opacity
+};
+
+// Branches and clumps of leaves: tapered capsules, drawn back to front.
+vertex SpriteVOut spriteVertex(uint vid [[vertex_id]],
+                               uint iid [[instance_id]],
+                               const device SpriteInstance* inst [[buffer(0)]],
+                               constant Uniforms& U [[buffer(1)]]) {
+    SpriteInstance sp = inst[iid];
+    float aspect = U.a.x;
+    float2 d = sp.a.zw - sp.a.xy;
+    float len = length(d);
+    float2 ax = len > 1e-6 ? d / len : float2(1.0, 0.0);
+    float2 ay = float2(-ax.y, ax.x);
+    float ext = max(sp.b.x, sp.b.y) + sp.b.z;
+    float2 c = kQuad[vid];
+    float2 local = float2(c.x > 0.0 ? len + ext : -ext, c.y * ext);
+    float2 g = sp.a.xy + ax * local.x + ay * local.y;
+    // parallax: far trees move with the backdrop, near ones up to three times as far
+    g -= U.f.xy * float2(aspect, 1.0) * (1.0 + 2.0 * sp.c.w);
+    SpriteVOut o;
+    o.position = float4(glassToClip(g, aspect), 0.0, 1.0);
+    o.local = local;
+    o.length = len;
+    o.radii = sp.b.xy;
+    o.softness = sp.b.z;
+    o.color = float4(sp.c.rgb, sp.b.w);
+    return o;
+}
+
+fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
+    float t = saturate(in.local.x / max(in.length, 1e-6));
+    float r = mix(in.radii.x, in.radii.y, t);
+    float d = length(in.local - float2(t * in.length, 0.0)) - r;
+    float a = in.color.a * (1.0 - smoothstep(-in.softness, in.softness, d));   // defocused edge
+    return float4(in.color.rgb * a, a);
 }
 
 // ───────────────────────── bokeh ─────────────────────────

@@ -3,7 +3,8 @@
 //  rain
 //
 //  Frame pipeline:
-//   1. scene     – night street (photo or procedural) + procedural bokeh   (½ res, HDR)
+//   1. scene     – night street (photo or procedural) + procedural bokeh,
+//                  or a row of trees drawn as soft sprites                  (½ res, HDR)
 //   2. blur      – heavy gaussian of the scene, seen through condensation  (⅙ res, MPS)
 //   3. water     – drops splatted as metaballs: R = height, G = height·radius (½ res)
 //   4. fog       – persistent condensation map: R = fog, G = wetness       (½ res, ping-pong)
@@ -26,6 +27,7 @@ struct RainUniforms {
     var e: SIMD4<Float> // vanishX fraction, horizon, haze warmth, skyline seed
     var f: SIMD4<Float> // parallax: street offset (uv), bokeh offset (glass units)
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
+    var m: SIMD4<Float> // scene (0 street, 1 trees), autumn, daylight, -
 }
 
 struct GPUDrop {
@@ -37,6 +39,15 @@ struct GPUBokeh {
     var a: SIMD4<Float> // x, y, radius, intensity
     var b: SIMD4<Float> // r, g, b, seed
 }
+
+/// A soft-edged tapered capsule; a disc when both ends coincide.
+struct GPUSprite {
+    var a: SIMD4<Float> // x0, y0, x1, y1
+    var b: SIMD4<Float> // radius0, radius1, softness, opacity
+    var c: SIMD4<Float> // r, g, b, parallax weight (0 far … 1 near)
+}
+
+private enum Blend { case opaque, additive, premultiplied }
 
 private enum RendererError: Error { case missingFunction(String) }
 
@@ -54,6 +65,7 @@ final class RainRenderer {
     private let dropPipeline: MTLRenderPipelineState
     private let fogPipeline: MTLRenderPipelineState
     private let compositePipeline: MTLRenderPipelineState
+    private let spritePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let photo: MTLTexture
     private let hasPhoto: Bool
@@ -61,8 +73,10 @@ final class RainRenderer {
     private let scaler: MPSImageBilinearScale
     private let dropBuffers: [MTLBuffer]
     private let bokehBuffers: [MTLBuffer]
+    private let spriteBuffers: [MTLBuffer]
     private let simulation: DropSimulation
     private let bokeh: BokehField
+    private let trees: TreeField?
     private let seed: Float
     private let inFlight = DispatchSemaphore(value: RainRenderer.framesInFlight)
 
@@ -84,7 +98,7 @@ final class RainRenderer {
     private static let bokehShift: Float = 0.016    // out-of-focus lights
     private static let glassShift: Float = 0.030    // the pane with its drops (nearest)
 
-    init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool) {
+    init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool, settings: RainSettings = RainSettings()) {
         guard let device = layer.device ?? MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         layer.device = device
@@ -97,13 +111,14 @@ final class RainRenderer {
             return nil
         }
 
-        let scene, bokehP, drop, fog, composite: MTLRenderPipelineState
+        let scene, bokehP, sprite, drop, fog, composite: MTLRenderPipelineState
         do {
-            scene = try Self.pipeline(device, library, "fullscreenVertex", "sceneFragment", .rgba16Float, additive: false)
-            bokehP = try Self.pipeline(device, library, "bokehVertex", "bokehFragment", .rgba16Float, additive: true)
-            drop = try Self.pipeline(device, library, "dropVertex", "dropFragment", .rg16Float, additive: true)
-            fog = try Self.pipeline(device, library, "fullscreenVertex", "fogFragment", .rg16Float, additive: false)
-            composite = try Self.pipeline(device, library, "fullscreenVertex", "compositeFragment", layer.pixelFormat, additive: false)
+            scene = try Self.pipeline(device, library, "fullscreenVertex", "sceneFragment", .rgba16Float, .opaque)
+            bokehP = try Self.pipeline(device, library, "bokehVertex", "bokehFragment", .rgba16Float, .additive)
+            sprite = try Self.pipeline(device, library, "spriteVertex", "spriteFragment", .rgba16Float, .premultiplied)
+            drop = try Self.pipeline(device, library, "dropVertex", "dropFragment", .rg16Float, .additive)
+            fog = try Self.pipeline(device, library, "fullscreenVertex", "fogFragment", .rg16Float, .opaque)
+            composite = try Self.pipeline(device, library, "fullscreenVertex", "compositeFragment", layer.pixelFormat, .opaque)
         } catch {
             NSLog("RainGlass: pipeline error: \(error)")
             return nil
@@ -117,17 +132,25 @@ final class RainRenderer {
         sd.tAddressMode = .clampToEdge
         guard let sampler = device.makeSamplerState(descriptor: sd) else { return nil }
 
+        let showsTrees = settings.scene == .trees
         var dbs: [MTLBuffer] = []
         var bbs: [MTLBuffer] = []
+        var sbs: [MTLBuffer] = []
         for _ in 0..<Self.framesInFlight {
             guard let db = device.makeBuffer(length: MemoryLayout<GPUDrop>.stride * Self.maxDrops, options: .storageModeShared),
                   let bb = device.makeBuffer(length: MemoryLayout<GPUBokeh>.stride * Self.maxLights, options: .storageModeShared)
             else { return nil }
             dbs.append(db)
             bbs.append(bb)
+            if showsTrees {
+                guard let sb = device.makeBuffer(length: MemoryLayout<GPUSprite>.stride * TreeField.maxSprites,
+                                                 options: .storageModeShared) else { return nil }
+                sbs.append(sb)
+            }
         }
 
-        let loaded = Self.loadPhoto(device: device, bundle: bundle)
+        // Background photos are night streets; the trees bring their own backdrop.
+        let loaded = showsTrees ? nil : Self.loadPhoto(device: device, bundle: bundle)
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device) else { return nil }
 
         let seed64 = UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1
@@ -140,6 +163,7 @@ final class RainRenderer {
         self.dropPipeline = drop
         self.fogPipeline = fog
         self.compositePipeline = composite
+        self.spritePipeline = sprite
         self.sampler = sampler
         self.photo = photoTexture
         self.hasPhoto = loaded != nil
@@ -147,8 +171,12 @@ final class RainRenderer {
         self.scaler = MPSImageBilinearScale(device: device)
         self.dropBuffers = dbs
         self.bokehBuffers = bbs
+        self.spriteBuffers = sbs
         self.simulation = DropSimulation(seed: seed64, detail: isPreview ? 0.6 : 1.0)
         self.bokeh = BokehField(seed: seed64 &* 2_654_435_761)
+        self.trees = showsTrees
+            ? TreeField(seed: seed64 &* 0xD6E8_FEB8_6659_FD93, season: settings.season, detail: isPreview ? 0.5 : 1.0)
+            : nil
         self.seed = Float(seed64 % 1000) / 1000.0
         var phaseRNG = RandomGenerator(seed: seed64 &* 0x9E37_79B9)
         self.cameraPhase = SIMD4(phaseRNG.range(0, 6.283), phaseRNG.range(0, 6.283),
@@ -178,25 +206,38 @@ final class RainRenderer {
         time += dt
         let aspect = Float(width) / Float(height)
         simulation.update(dt: dt, aspect: aspect)
-        bokeh.update(dt: dt, aspect: aspect)
+        if let trees {
+            trees.update(dt: dt, aspect: aspect)
+        } else {
+            bokeh.update(dt: dt, aspect: aspect)
+        }
 
         let dropBuffer = dropBuffers[bufferIndex]
         let bokehBuffer = bokehBuffers[bufferIndex]
         let dropCount = simulation.write(
             into: dropBuffer.contents().bindMemory(to: GPUDrop.self, capacity: Self.maxDrops),
             capacity: Self.maxDrops)
-        let lightCount = bokeh.write(
-            into: bokehBuffer.contents().bindMemory(to: GPUBokeh.self, capacity: Self.maxLights),
-            capacity: Self.maxLights)
+        var lightCount = 0
+        var spriteCount = 0
+        if let trees {
+            spriteCount = trees.write(
+                into: spriteBuffers[bufferIndex].contents().bindMemory(to: GPUSprite.self, capacity: TreeField.maxSprites),
+                capacity: TreeField.maxSprites)
+        } else {
+            lightCount = bokeh.write(
+                into: bokehBuffer.contents().bindMemory(to: GPUBokeh.self, capacity: Self.maxLights),
+                capacity: Self.maxLights)
+        }
 
         var u = RainUniforms(
             a: SIMD4(aspect, time, dt, needsFogInit ? 1 : 0),
             b: SIMD4(Float(width), Float(height), Float(waterTex.width), Float(waterTex.height)),
             c: SIMD4(photoAspect, hasPhoto ? 1 : 0, 0.8, 0.11),
-            d: SIMD4(16.0, 7.0, 1.0, seed),
-            e: bokeh.sceneParams,
+            d: SIMD4(16.0, 7.0, trees == nil ? 1.0 : TreeField.fogStrength, seed),
+            e: trees?.sceneParams ?? bokeh.sceneParams,
             f: .zero,
-            k: .zero)
+            k: .zero,
+            m: trees?.modeParams ?? .zero)
         let cam = cameraPosition()
         let street = -cam * Self.streetShift
         let lights = -cam * Self.bokehShift
@@ -226,6 +267,12 @@ final class RainRenderer {
                 enc.setVertexBuffer(bokehBuffer, offset: 0, index: 0)
                 enc.setVertexBytes(&u, length: uSize, index: 1)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lightCount)
+            }
+            if spriteCount > 0 {
+                enc.setRenderPipelineState(spritePipeline)
+                enc.setVertexBuffer(spriteBuffers[bufferIndex], offset: 0, index: 0)
+                enc.setVertexBytes(&u, length: uSize, index: 1)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: spriteCount)
             }
             enc.endEncoding()
         }
@@ -330,21 +377,22 @@ final class RainRenderer {
     }
 
     private static func pipeline(_ device: MTLDevice, _ lib: MTLLibrary, _ v: String, _ f: String,
-                                 _ format: MTLPixelFormat, additive: Bool) throws -> MTLRenderPipelineState {
+                                 _ format: MTLPixelFormat, _ blend: Blend) throws -> MTLRenderPipelineState {
         guard let vf = lib.makeFunction(name: v) else { throw RendererError.missingFunction(v) }
         guard let ff = lib.makeFunction(name: f) else { throw RendererError.missingFunction(f) }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = vf
         d.fragmentFunction = ff
         d.colorAttachments[0].pixelFormat = format
-        if additive, let ca = d.colorAttachments[0] {
+        if blend != .opaque, let ca = d.colorAttachments[0] {
+            let destination: MTLBlendFactor = blend == .additive ? .one : .oneMinusSourceAlpha
             ca.isBlendingEnabled = true
             ca.rgbBlendOperation = .add
             ca.alphaBlendOperation = .add
             ca.sourceRGBBlendFactor = .one
-            ca.destinationRGBBlendFactor = .one
+            ca.destinationRGBBlendFactor = destination
             ca.sourceAlphaBlendFactor = .one
-            ca.destinationAlphaBlendFactor = .one
+            ca.destinationAlphaBlendFactor = destination
         }
         return try device.makeRenderPipelineState(descriptor: d)
     }

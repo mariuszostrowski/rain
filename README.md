@@ -24,6 +24,19 @@ The bokeh is modelled on real optics. The discs are polygonal, with brighter rim
 
 **A different night every time.** Each run builds a new street with its own layout, horizon, lighting mood (warm sodium, cool LED, neon district or a mix) and amount of traffic.
 
+## Trees in the breeze
+
+A second scene swaps the night street for a rainy day outdoors: a stand of trees behind the same fogged-up glass, swaying as gusts roll through.
+
+- every tree is grown as a branching skeleton and bends from the trunk outwards, so thick limbs barely move while the twigs and leaves are never still
+- leaves tremble and flash their paler undersides when a gust arrives
+- in **summer** the crowns are full and green
+- in **autumn** they turn gold, orange and red, some trees have already thinned out, and leaves drift down onto the grass
+
+Like the street, the trees are out of focus (the camera looks at the glass) and each run grows a new stand under a different sky.
+
+To switch, open **System Settings → Screen Saver**, select Rain and click **Options…**. Pick the scene and, for the trees, the season.
+
 ## Requirements
 
 - macOS 26 or later
@@ -39,7 +52,7 @@ When reinstalling a new build, first remove the old one (right-click it in Syste
 
 ## Your own street
 
-By default, the street is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best.
+By default, the street is generated procedurally. (Photos apply to the street scene only.) To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best.
 
 ## How it works
 
@@ -47,13 +60,13 @@ Every frame goes through five GPU passes:
 
 | Pass | What it does |
 | --- | --- |
-| Scene | The street (photo or procedural) plus a few hundred instanced bokeh discs, in HDR |
+| Scene | The street (photo or procedural) plus a few hundred instanced bokeh discs, in HDR. In the trees scene: a procedural backdrop plus tens of thousands of soft sprites for branches and leaves |
 | Blur | A heavy Gaussian blur of the scene, which is what you see through the fog |
 | Water | Every drop is drawn into one combined height map, so touching drops merge smoothly |
 | Condensation | A persistent fog and wetness map: water wipes it away, then it slowly re-forms |
 | Composite | Refraction through each drop, fogged glass, micro-beads, filmic tone mapping, vignette and grain |
 
-Drop physics (sticking, sliding, merging, shedding, evaporation) and the street's traffic run on the CPU.
+Drop physics (sticking, sliding, merging, shedding, evaporation), the street's traffic and the trees' sway run on the CPU.
 
 | File | Contents |
 | --- | --- |
@@ -61,6 +74,8 @@ Drop physics (sticking, sliding, merging, shedding, evaporation) and the street'
 | `RainRenderer.swift` | Metal pipeline |
 | `DropSimulation.swift` | Water on glass |
 | `BokehField.swift` | The street behind it |
+| `TreeField.swift` | The trees behind it |
+| `Settings.swift`, `ConfigureSheet.swift` | Scene and season, and the Options sheet |
 | `Shaders.metal` | Everything you actually see |
 
 ## Known issues
