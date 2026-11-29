@@ -71,6 +71,9 @@ final class BokehField {
     var sceneParams: SIMD4<Float> { SIMD4(vanishFrac, horizon, warmth, skylineSeed) }
 
     private var rng: RandomGenerator
+
+    /// Keeps the top-right corner free of street lights (for the neon clock).
+    var keepClockCornerClear = false
     private var lamps: [Lamp] = []
     private var cars: [Car] = []
     private var glows: [Glow] = []
@@ -279,6 +282,7 @@ final class BokehField {
         guard intensity > 0.004, radius > 0.001 else { return }
         guard p.x > -radius, p.x < aspect + radius, p.y > -radius, p.y < 1 + radius else { return }
         guard lights.count < 512 else { return }
+        if keepClockCornerClear && p.x > aspect - 0.62 && p.y < 0.33 { return }
         lights.append(GPUBokeh(a: SIMD4(p.x, p.y, radius, intensity),
                                b: SIMD4(color.x, color.y, color.z, seed)))
     }

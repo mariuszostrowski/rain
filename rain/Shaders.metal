@@ -18,6 +18,8 @@ struct Uniforms {
     float4 e; // vanishX fraction, horizon, haze warmth, skyline seed
     float4 f; // parallax: street offset (uv), bokeh offset (glass units)
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
+    float4 g; // neon clock region: x, y, width, height (glass units)
+    float4 h; // neon clock brightness (flicker), enabled, -, -
     float4 m; // scene (0 street, 1 trees), autumn, daylight, wind direction
     float4 l0; // trees: first lamp, foot x, foot y, power | x of the light by the window
     float4 l1; // trees: second lamp | strength of the light by the window
@@ -225,9 +227,36 @@ float3 photoSample(texture2d<float> photo, sampler s, float2 uv, float viewAspec
     return photo.sample(s, p + 0.5).rgb;
 }
 
+// Neon tube sign: white-hot core, coloured glow and a wide haze.
+// R = lit tubes, G = switched-off tubes (the unused AM/PM): dark glass that
+// still catches a trace of light.
+float3 neonClock(float2 gs, constant Uniforms& U,
+                 texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, texture2d<float> c3,
+                 sampler s) {
+    if (U.h.y < 0.5) return float3(0.0);
+    float2 cuv = (gs - U.g.xy) / U.g.zw;
+    if (any(cuv < 0.0) || any(cuv > 1.0)) return float3(0.0);
+    float2 core = c0.sample(s, cuv).rg;
+    float2 glow1 = c1.sample(s, cuv).rg;
+    float glow2 = c2.sample(s, cuv).r;
+    float haze = c3.sample(s, cuv).r;
+    const float3 tube = float3(0.15, 0.78, 1.0);     // cyan
+    const float3 hot = float3(1.0, 0.95, 0.92);
+    float3 lit = core.x * (tube * 1.9 + hot * 1.1 * core.x)
+               + glow1.x * tube * 2.2
+               + glow2 * tube * 1.6
+               + haze * tube * 1.2;
+    float3 off = core.y * (tube * 0.06 + 0.018) + glow1.y * tube * 0.02;
+    return lit * U.h.x + off;
+}
+
 fragment float4 sceneFragment(FSOut in [[stage_in]],
                               constant Uniforms& U [[buffer(0)]],
                               texture2d<float> photo [[texture(0)]],
+                              texture2d<float> clock0 [[texture(1)]],
+                              texture2d<float> clock1 [[texture(2)]],
+                              texture2d<float> clock2 [[texture(3)]],
+                              texture2d<float> clock3 [[texture(4)]],
                               sampler s [[sampler(0)]]) {
     float aspect = U.a.x;
     float2 uvS = (in.uv - 0.5) / U.k.w + 0.5 + U.f.xy;   // parallax: far street
@@ -236,7 +265,25 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     if (U.m.x > 0.5)      col = proceduralPark(g, aspect, U.e, U.m.y, U.m.z, U.m.w, U.a.y, U.l0, U.l1, U.lc.rgb);
     else if (U.c.y > 0.5) col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
     else                  col = proceduralStreet(g, aspect, U.e);
+    // the sign hangs just behind the glass: it drifts with the bokeh layer.
+    // (Behind it stand the trees, so in that scene it is added after them: clockFragment.)
+    if (U.m.x < 0.5) {
+        float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
+        col += neonClock(gs, U, clock0, clock1, clock2, clock3, s);
+    }
     return float4(col, 1.0);
+}
+
+// The neon clock over the trees scene, added once the trees have been drawn.
+fragment float4 clockFragment(FSOut in [[stage_in]],
+                              constant Uniforms& U [[buffer(0)]],
+                              texture2d<float> clock0 [[texture(1)]],
+                              texture2d<float> clock1 [[texture(2)]],
+                              texture2d<float> clock2 [[texture(3)]],
+                              texture2d<float> clock3 [[texture(4)]],
+                              sampler s [[sampler(0)]]) {
+    float2 gs = float2(in.uv.x * U.a.x, in.uv.y) - U.f.zw;
+    return float4(neonClock(gs, U, clock0, clock1, clock2, clock3, s), 0.0);
 }
 
 // ───────────────────────── trees ─────────────────────────

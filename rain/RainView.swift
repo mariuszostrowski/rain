@@ -8,7 +8,6 @@
 import ScreenSaver
 import QuartzCore
 import Metal
-import os
 
 @objc(RainView)
 final class RainView: ScreenSaverView {
@@ -21,12 +20,6 @@ final class RainView: ScreenSaverView {
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
     private var halted = false
-    private var configureController: ConfigureSheetController?
-
-    // Options sheet bookkeeping, shared by all views in this host process
-    private static var sheetRequests = 0
-    private static var lastSheetRequest: CFTimeInterval = 0
-    private static var lastSheet: NSWindow?
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
@@ -132,6 +125,7 @@ final class RainView: ScreenSaverView {
                                 bundle: Bundle(for: RainView.self),
                                 isPreview: isPreview,
                                 settings: RainSettings.load())
+        renderer?.clockEnabled = RainOptions.showClock
     }
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
@@ -147,6 +141,13 @@ final class RainView: ScreenSaverView {
     }
 
     // MARK: - Options
+
+    private var optionsSheet: RainOptionsSheet?
+
+    // Options sheet bookkeeping, shared by all views in this host process
+    private static var sheetRequests = 0
+    private static var lastSheetRequest: CFTimeInterval = 0
+    private static var lastSheet: NSWindow?
 
     override var hasConfigureSheet: Bool { true }
 
@@ -177,19 +178,15 @@ final class RainView: ScreenSaverView {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { primer.orderOut(nil) }
         }
 
-        let controller = ConfigureSheetController { [weak self] in self?.settingsChanged() }
-        controller.reload()
-        configureController = controller
-        Self.lastSheet = controller.window
-
-        let request = Self.sheetRequests
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            let w = controller.window
-            os_log("Rain options request %{public}d: visible=%{public}d onScreen=%{public}d parent=%{public}d frame=%{public}@",
-                   request, w.isVisible ? 1 : 0, w.occlusionState.contains(.visible) ? 1 : 0,
-                   w.sheetParent == nil ? 0 : 1, NSStringFromRect(w.frame))
-        }
-        return controller.window
+        let sheet = RainOptionsSheet(onChange: { [weak self] on in
+            // the live thumbnail in System Settings reacts immediately
+            self?.renderer?.clockEnabled = on
+        }, onSceneChange: { [weak self] in
+            self?.settingsChanged()
+        })
+        optionsSheet = sheet
+        Self.lastSheet = sheet.window
+        return sheet.window
     }
 
     /// Running views rebuild their renderer, so the preview shows the new scene at once.

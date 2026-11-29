@@ -6,6 +6,8 @@ Rain is a native macOS screen saver. Drops run down a misted window pane while t
 
 https://github.com/user-attachments/assets/1ae42c4f-cede-4613-9cfa-1e23ab27f5ca
 
+https://github.com/user-attachments/assets/eb79b99e-a0ff-4397-a4ec-4d112a5f673c
+
 ## What you'll see
 
 **Water that behaves like water.** Rain lands on the glass as tiny beads that grow and merge. Once a drop gets heavy enough it breaks loose and slides down in fits and starts, catching on the glass, drifting sideways and swallowing every drop in its path. Each drop is a tiny lens that shows an upside-down view of the street behind it.
@@ -22,6 +24,10 @@ https://github.com/user-attachments/assets/1ae42c4f-cede-4613-9cfa-1e23ab27f5ca
 
 The bokeh is modelled on real optics. The discs are polygonal, with brighter rims and faint onion rings, have slight colour fringing and turn into cat's-eyes towards the edges of the frame.
 
+**A camera held by a calm hand.** The view drifts slowly and never repeats. The street, its lights and the glass are three depth planes, and each moves at its own speed. The far street barely moves, the bokeh moves a little more and the pane with its drops moves the most. The parallax gives the scene real depth.
+
+**An optional neon clock.** A cyan neon sign hangs just behind the glass in the top-right corner. It shows the time in your system's format, 12- or 24-hour, with your language's digits. Because it sits behind the pane, it fogs over, refracts upside-down in passing drops and drifts with the parallax like the rest of the street. Every so often it stutters through a burst of quick dropouts, like a real tube with a tired transformer. On a 12-hour clock, AM and PM are stacked beside the digits. The current one is lit and the other is a switched-off tube that is barely visible. The clock is off by default.
+
 **A different night every time.** Each run builds a new street with its own layout, horizon, lighting mood (warm sodium, cool LED, neon district or a mix) and amount of traffic.
 
 ## Trees in the breeze
@@ -35,7 +41,7 @@ A second scene swaps the night street for a rainy day outdoors: a stand of trees
 
 Like the street, the trees are out of focus (the camera looks at the glass) and each run grows a new stand under a different sky.
 
-To switch, open **System Settings → Screen Saver**, select Rain and click **Options…**. Pick the scene and, for the trees, the season. Four sliders shape the trees scene:
+To switch, open **System Settings → Screen Saver**, select Rain and click **Options…**. Pick the scene and, for the trees, the season; changes show at once. Four sliders shape the trees scene:
 
 - **Daylight**: how much light is left in the sky
 - **Lamps**: how bright the lamps among the trees are
@@ -52,6 +58,7 @@ To switch, open **System Settings → Screen Saver**, select Rain and click **Op
 1. Open `rain.xcodeproj` in Xcode and build (⌘B).
 2. **Product → Show Build Folder in Finder**, then double-click `Rain.saver`.
 3. Choose **Rain** in **System Settings → Screen Saver**.
+4. Optionally, click **Options…** and turn on **Show clock**. The options are translated into every language macOS supports.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
@@ -65,13 +72,17 @@ Every frame goes through five GPU passes:
 
 | Pass | What it does |
 | --- | --- |
-| Scene | The street (photo or procedural) plus a few hundred instanced bokeh discs, in HDR. In the trees scene: a procedural backdrop plus tens of thousands of soft sprites for branches and leaves |
+| Scene | The street (photo or procedural), a few hundred instanced bokeh discs and the neon clock, in HDR. In the trees scene: a procedural backdrop plus tens of thousands of soft sprites for branches and leaves, put slightly out of focus as a whole |
 | Blur | A heavy Gaussian blur of the scene, which is what you see through the fog |
 | Water | Every drop is drawn into one combined height map, so touching drops merge smoothly |
 | Condensation | A persistent fog and wetness map: water wipes it away, then it slowly re-forms |
 | Composite | Refraction through each drop, fogged glass, micro-beads, filmic tone mapping, vignette and grain |
 
-Drop physics (sticking, sliding, merging, shedding, evaporation), the street's traffic and the trees' sway run on the CPU.
+Each layer is sampled with its own parallax offset, so a single camera drift moves the street, the lights and the glass by different amounts.
+
+The neon clock is rasterised with Core Text only when the displayed time changes. It is then blurred once into four glow layers, from the white-hot tube core to a wide haze, and the scene shader just adds them up.
+
+Drop physics (sticking, sliding, merging, shedding, evaporation), the street's traffic, the trees' sway and the neon flicker run on the CPU.
 
 | File | Contents |
 | --- | --- |
@@ -80,7 +91,9 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), the street's t
 | `DropSimulation.swift` | Water on glass |
 | `BokehField.swift` | The street behind it |
 | `TreeField.swift` | The trees behind it |
-| `Settings.swift`, `ConfigureSheet.swift` | Scene and season, and the Options sheet |
+| `NeonClock.swift` | The neon clock sign and its flicker |
+| `RainOptions.swift` | Settings, the Options sheet and its translations |
+| `Settings.swift` | Scene, season and the trees' lighting and density |
 | `Shaders.metal` | Everything you actually see |
 
 ## Known issues

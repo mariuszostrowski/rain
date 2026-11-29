@@ -28,6 +28,8 @@ struct RainUniforms {
     var e: SIMD4<Float> // vanishX fraction, horizon, haze warmth, skyline seed
     var f: SIMD4<Float> // parallax: street offset (uv), bokeh offset (glass units)
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
+    var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
+    var h: SIMD4<Float> // neon clock brightness (flicker), enabled, -, -
     var m: SIMD4<Float> // scene (0 street, 1 trees), autumn, daylight, wind direction
     var l0: SIMD4<Float> // trees: first lamp, foot x, foot y, power | x of the light by the window
     var l1: SIMD4<Float> // trees: second lamp | strength of the light by the window
@@ -70,6 +72,7 @@ final class RainRenderer {
     private let dropPipeline: MTLRenderPipelineState
     private let fogPipeline: MTLRenderPipelineState
     private let compositePipeline: MTLRenderPipelineState
+    private let clockPipeline: MTLRenderPipelineState
     private let spritePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let photo: MTLTexture
@@ -99,6 +102,11 @@ final class RainRenderer {
     private var time: Float = 0
     private var needsFogInit = true
     private let cameraPhase: SIMD4<Float>
+    private let clock: NeonClock
+    private let blank: MTLTexture
+
+    /// Neon clock in the top-right corner (off by default, see RainOptions).
+    var clockEnabled = false
 
     // Parallax: a slow, gentle camera drift. Nearer layers move further.
     private static let streetShift: Float = 0.006   // far street (uv)
@@ -118,11 +126,12 @@ final class RainRenderer {
             return nil
         }
 
-        let scene, bokehP, sprite, drop, fog, composite: MTLRenderPipelineState
+        let scene, bokehP, sprite, clockP, drop, fog, composite: MTLRenderPipelineState
         do {
             scene = try Self.pipeline(device, library, "fullscreenVertex", "sceneFragment", .rgba16Float, .opaque)
             bokehP = try Self.pipeline(device, library, "bokehVertex", "bokehFragment", .rgba16Float, .additive)
             sprite = try Self.pipeline(device, library, "spriteVertex", "spriteFragment", .rgba16Float, .premultiplied)
+            clockP = try Self.pipeline(device, library, "fullscreenVertex", "clockFragment", .rgba16Float, .additive)
             drop = try Self.pipeline(device, library, "dropVertex", "dropFragment", .rg16Float, .additive)
             fog = try Self.pipeline(device, library, "fullscreenVertex", "fogFragment", .rg16Float, .opaque)
             composite = try Self.pipeline(device, library, "fullscreenVertex", "compositeFragment", layer.pixelFormat, .opaque)
@@ -158,7 +167,8 @@ final class RainRenderer {
 
         // Background photos are night streets; the trees bring their own backdrop.
         let loaded = showsTrees ? nil : Self.loadPhoto(device: device, bundle: bundle)
-        guard let photoTexture = loaded ?? Self.placeholderTexture(device: device) else { return nil }
+        guard let photoTexture = loaded ?? Self.placeholderTexture(device: device),
+              let blankTexture = Self.placeholderTexture(device: device) else { return nil }
 
         let seed64 = settings.seed != 0 ? settings.seed
             : UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1
@@ -171,9 +181,12 @@ final class RainRenderer {
         self.dropPipeline = drop
         self.fogPipeline = fog
         self.compositePipeline = composite
+        self.clockPipeline = clockP
         self.spritePipeline = sprite
         self.sampler = sampler
         self.photo = photoTexture
+        self.blank = blankTexture
+        self.clock = NeonClock(device: device, seed: seed64 &* 0x2545_F491_4F6C_DD1D)
         self.hasPhoto = loaded != nil
         self.photoAspect = Float(photoTexture.width) / Float(max(photoTexture.height, 1))
         self.scaler = MPSImageBilinearScale(device: device)
@@ -215,8 +228,10 @@ final class RainRenderer {
         let aspect = Float(width) / Float(height)
         simulation.update(dt: dt, aspect: aspect)
         if let trees {
+            trees.keepClockCornerClear = clockEnabled
             trees.update(dt: dt, aspect: aspect)
         } else {
+            bokeh.keepClockCornerClear = clockEnabled
             bokeh.update(dt: dt, aspect: aspect)
         }
 
@@ -248,6 +263,8 @@ final class RainRenderer {
             e: trees?.sceneParams ?? bokeh.sceneParams,
             f: .zero,
             k: .zero,
+            g: .zero,
+            h: .zero,
             m: trees?.modeParams ?? .zero,
             l0: .zero, l1: .zero, lc: .zero)
         if let trees { (u.l0, u.l1, u.lc) = trees.lampParams }
@@ -274,11 +291,23 @@ final class RainRenderer {
         let semaphore = inFlight
         cb.addCompletedHandler { _ in semaphore.signal() }
 
+        // 0. Neon clock (re-rasterised only when the displayed time changes)
+        var clockTextures: [MTLTexture] = []
+        if clockEnabled {
+            let sign = clock.update(dt: dt, aspect: aspect, commandBuffer: cb)
+            u.g = sign.region
+            u.h = SIMD4(sign.level, 1, 0, 0)
+            clockTextures = clock.textures
+        }
+
         // 1. Scene behind the glass
         if let enc = beginPass(cb, sceneTex, clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)) {
             enc.setRenderPipelineState(scenePipeline)
             enc.setFragmentBytes(&u, length: uSize, index: 0)
             enc.setFragmentTexture(photo, index: 0)
+            for i in 0..<4 {
+                enc.setFragmentTexture(i < clockTextures.count ? clockTextures[i] : blank, index: 1 + i)
+            }
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             if spriteCount > 0 {
@@ -292,6 +321,11 @@ final class RainRenderer {
                 enc.setVertexBuffer(bokehBuffer, offset: 0, index: 0)
                 enc.setVertexBytes(&u, length: uSize, index: 1)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lightCount)
+            }
+            if trees != nil, clockEnabled {
+                // the sign hangs in front of the trees, so it goes on last
+                enc.setRenderPipelineState(clockPipeline)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
             enc.endEncoding()
         }

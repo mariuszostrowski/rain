@@ -191,6 +191,9 @@ final class TreeField {
     private var windDir: Float = 1
     private var windPhase = SIMD3<Float>(0, 0, 0)
 
+    /// Keeps the top-right corner free of highlights (for the neon clock).
+    var keepClockCornerClear = false
+
     /// -, horizon, warm tint, backdrop seed — for the procedural park.
     var sceneParams: SIMD4<Float> { SIMD4(0, horizon, tint, backdropSeed) }
     /// Lamps for the backdrop: foot x, foot y, power, - (two of them), and their colour.
@@ -238,6 +241,7 @@ final class TreeField {
             let intensity = g.power * daylight * flicker * flicker * 2.2
             guard intensity > 0.004 else { continue }
             let c = node.end + g.offset
+            if keepClockCornerClear && c.x > aspect - 0.62 && c.y < 0.33 { continue }
             p[n] = GPUBokeh(a: SIMD4(c.x, c.y, g.radius, intensity),
                             b: SIMD4(g.color.x, g.color.y, g.color.z, g.seed))
             n += 1
