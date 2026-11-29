@@ -72,7 +72,6 @@ final class RainRenderer {
     private let dropPipeline: MTLRenderPipelineState
     private let fogPipeline: MTLRenderPipelineState
     private let compositePipeline: MTLRenderPipelineState
-    private let clockPipeline: MTLRenderPipelineState
     private let spritePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let photo: MTLTexture
@@ -126,12 +125,11 @@ final class RainRenderer {
             return nil
         }
 
-        let scene, bokehP, sprite, clockP, drop, fog, composite: MTLRenderPipelineState
+        let scene, bokehP, sprite, drop, fog, composite: MTLRenderPipelineState
         do {
             scene = try Self.pipeline(device, library, "fullscreenVertex", "sceneFragment", .rgba16Float, .opaque)
             bokehP = try Self.pipeline(device, library, "bokehVertex", "bokehFragment", .rgba16Float, .additive)
             sprite = try Self.pipeline(device, library, "spriteVertex", "spriteFragment", .rgba16Float, .premultiplied)
-            clockP = try Self.pipeline(device, library, "fullscreenVertex", "clockFragment", .rgba16Float, .additive)
             drop = try Self.pipeline(device, library, "dropVertex", "dropFragment", .rg16Float, .additive)
             fog = try Self.pipeline(device, library, "fullscreenVertex", "fogFragment", .rg16Float, .opaque)
             composite = try Self.pipeline(device, library, "fullscreenVertex", "compositeFragment", layer.pixelFormat, .opaque)
@@ -181,7 +179,6 @@ final class RainRenderer {
         self.dropPipeline = drop
         self.fogPipeline = fog
         self.compositePipeline = composite
-        self.clockPipeline = clockP
         self.spritePipeline = sprite
         self.sampler = sampler
         self.photo = photoTexture
@@ -228,7 +225,6 @@ final class RainRenderer {
         let aspect = Float(width) / Float(height)
         simulation.update(dt: dt, aspect: aspect)
         if let trees {
-            trees.keepClockCornerClear = clockEnabled
             trees.update(dt: dt, aspect: aspect)
         } else {
             bokeh.keepClockCornerClear = clockEnabled
@@ -322,11 +318,6 @@ final class RainRenderer {
                 enc.setVertexBytes(&u, length: uSize, index: 1)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lightCount)
             }
-            if trees != nil, clockEnabled {
-                // the sign hangs in front of the trees, so it goes on last
-                enc.setRenderPipelineState(clockPipeline)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            }
             enc.endEncoding()
         }
 
@@ -373,6 +364,10 @@ final class RainRenderer {
             enc.setFragmentTexture(blurTex, index: 1)
             enc.setFragmentTexture(waterTex, index: 2)
             enc.setFragmentTexture(fogDst, index: 3)
+            // among trees the clock is a reflection in the pane, added here (paneReflection)
+            for i in 0..<4 {
+                enc.setFragmentTexture(i < clockTextures.count ? clockTextures[i] : blank, index: 4 + i)
+            }
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()

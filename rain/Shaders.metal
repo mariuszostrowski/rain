@@ -266,50 +266,12 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     else if (U.c.y > 0.5) col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
     else                  col = proceduralStreet(g, aspect, U.e);
     // the sign hangs just behind the glass: it drifts with the bokeh layer.
-    // (Behind it stand the trees, so in that scene it is added after them: clockFragment.)
+    // (Among trees the clock is a reflection in the pane instead: paneReflection.)
     if (U.m.x < 0.5) {
         float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
         col += neonClock(gs, U, clock0, clock1, clock2, clock3, s);
     }
     return float4(col, 1.0);
-}
-
-// Among trees a neon sign would be out of place. There the clock is one that stands in
-// the room, on the sill, seen as its reflection in the pane: tubes of amber in autumn
-// and of light green in summer, steady and dim, with the faint second image that double glazing gives. It belongs to the window,
-// so it does not drift with the trees, and it is added once they have been drawn.
-float3 reflectedClock(float2 gs, constant Uniforms& U,
-                      texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, texture2d<float> c3,
-                      sampler s) {
-    float2 cuv = (gs - U.g.xy) / U.g.zw;
-    if (any(cuv < 0.0) || any(cuv > 1.0)) return float3(0.0);
-    float2 core = c0.sample(s, cuv).rg;
-    float2 glow1 = c1.sample(s, cuv).rg;
-    float glow2 = c2.sample(s, cuv).r;
-    float haze = c3.sample(s, cuv).r;
-    float autumn = U.m.y;
-    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), autumn);   // light green | amber
-    float3 hot = mix(float3(0.84, 1.0, 0.80), float3(1.0, 0.86, 0.60), autumn);
-    float3 lit = core.x * (tube * 1.5 + hot * 0.9 * core.x)
-               + glow1.x * tube * 1.2
-               + glow2 * tube * 0.5
-               + haze * tube * 0.15;
-    float3 off = core.y * (tube * 0.05 + 0.012) + glow1.y * tube * 0.015;
-    return lit + off;
-}
-
-fragment float4 clockFragment(FSOut in [[stage_in]],
-                              constant Uniforms& U [[buffer(0)]],
-                              texture2d<float> clock0 [[texture(1)]],
-                              texture2d<float> clock1 [[texture(2)]],
-                              texture2d<float> clock2 [[texture(3)]],
-                              texture2d<float> clock3 [[texture(4)]],
-                              sampler s [[sampler(0)]]) {
-    if (U.h.y < 0.5) return float4(0.0);
-    float2 gs = float2(in.uv.x * U.a.x, in.uv.y);
-    float3 image = reflectedClock(gs, U, clock0, clock1, clock2, clock3, s);
-    float3 ghost = reflectedClock(gs - float2(0.0065, 0.0040), U, clock0, clock1, clock2, clock3, s);
-    return float4((image + ghost * 0.28) * 0.42, 0.0);
 }
 
 // ───────────────────────── trees ─────────────────────────
@@ -610,12 +572,66 @@ float3 shadeBead(float3 base, Bead b, float2 uv, float2 toUV, float strength,
     return mix(base, col * 1.05, b.mask * strength);
 }
 
+// Among trees a neon sign would be out of place. There the clock is one that stands in
+// the room behind us, mirrored faintly in the pane: tubes of amber in autumn and of
+// light green in summer, steady, with the second image that double glazing gives.
+// A reflection is not sharp
+// (the camera is focused on the glass, and the clock is a step further away), it is
+// weak, it shows best against the dark and where the glass is clear, and what it
+// shows stands on something. So the clock is soft, sits low where a table by the
+// window would be, lights the table top a little and is mirrored in its polish.
+float3 softClock(float2 q, float3 tube, constant Uniforms& U,
+                 texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s, float blur) {
+    float2 cuv = (q - U.g.xy) / U.g.zw;
+    if (any(cuv < 0.0) || any(cuv > 1.0)) return float3(0.0);
+    float core = c0.sample(s, cuv).r;
+    float glow1 = c1.sample(s, cuv).r;
+    float glow2 = c2.sample(s, cuv).r;
+    return tube * mix(core * 0.9 + glow1 * 1.5 + glow2 * 0.5, glow1 * 0.5 + glow2 * 1.6, blur);
+}
+
+float3 paneReflection(float2 uv, float aspect, float fog, float3 behind, constant Uniforms& U,
+                      texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, texture2d<float> c3,
+                      sampler s) {
+    if (U.m.x < 0.5 || U.h.y < 0.5) return float3(0.0);
+    const float padding = 0.24;                       // NeonClock's margin for its glow
+    const float table = 0.875;                        // where the table top meets the clock
+    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), U.m.y);
+    float2 gs = float2(uv.x * aspect, uv.y);
+    // NeonClock lays the digits out in the top-right corner; bring them down to the table
+    float drop = table - 0.012 - (U.g.y + U.g.w - padding);
+    float middle = U.g.x + U.g.z * 0.5;
+    float reach = (gs.x - middle) / (U.g.z * 0.5 - padding + 0.10);
+
+    float3 sum = softClock(gs - float2(0.0, drop), tube, U, c0, c1, c2, s, 0.40);
+    sum += softClock(gs - float2(0.0065, drop + 0.0040), tube, U, c0, c1, c2, s, 0.40) * 0.25;   // second pane
+
+    // the table: a faint line of light along its edge, the clock's glow lying on it,
+    // and the digits upside down in the polish, fading with depth
+    float below = gs.y - table;
+    float near = exp(-reach * reach * 1.2);
+    sum += tube * 0.030 * near * exp(-below * below / (0.0030 * 0.0030));
+    if (below > 0.0) {
+        float fade = exp(-below / 0.060);
+        sum += tube * 0.060 * near * fade;
+        float2 mirrored = float2(gs.x, table - below * 1.25);
+        sum += softClock(mirrored - float2(0.0, drop), tube, U, c0, c1, c2, s, 1.0) * 0.55 * fade;
+    }
+
+    float dark = 1.0 - smoothstep(0.02, 0.30, dot(behind, float3(0.2126, 0.7152, 0.0722)));
+    return sum * 0.30 * mix(0.55, 1.0, dark) * mix(1.0, 0.55, fog);
+}
+
 fragment float4 compositeFragment(FSOut in [[stage_in]],
                                   constant Uniforms& U [[buffer(0)]],
                                   texture2d<float> scene [[texture(0)]],
                                   texture2d<float> blurT [[texture(1)]],
                                   texture2d<float> water [[texture(2)]],
                                   texture2d<float> fogT  [[texture(3)]],
+                                  texture2d<float> clock0 [[texture(4)]],
+                                  texture2d<float> clock1 [[texture(5)]],
+                                  texture2d<float> clock2 [[texture(6)]],
+                                  texture2d<float> clock3 [[texture(7)]],
                                   sampler s [[sampler(0)]]) {
     float2 uv = in.uv;                                   // screen: the scene behind the glass
     float2 uvG = (uv - 0.5) / U.k.z + 0.5 + U.k.xy;      // parallax: the pane, nearest layer
@@ -671,6 +687,7 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     dropCol += lower * blurCol * 0.7;                                // back-light gathered at the lower edge
 
     float3 col = mix(glass, dropCol, dropMask);
+    col += paneReflection(uv, aspect, fog, col, U, clock0, clock1, clock2, clock3, s);
 
     // ── camera
     col = aces(col * 1.1);
