@@ -148,13 +148,15 @@ final class RainView: ScreenSaverView {
     private static var sheetRequests = 0
     private static var lastSheetRequest: CFTimeInterval = 0
     private static var lastSheet: NSWindow?
+    private static var primer: NSWindow?
 
     override var hasConfigureSheet: Bool { true }
 
     /// System Settings runs the sheet properly only the first time it asks a host process
     /// for one. On later clicks of Options it still asks, and reports nothing wrong, but the
     /// sheet never reaches the screen, unless this process has just put a window of its
-    /// own in front. So every request after the first is primed with an invisible window.
+    /// own in front. So every request after the first is primed with an invisible window,
+    /// which stays until that sheet is closed.
     override var configureSheet: NSWindow? {
         let now = CACurrentMediaTime()
         if now - Self.lastSheetRequest < 1.0, let sheet = Self.lastSheet {
@@ -164,9 +166,13 @@ final class RainView: ScreenSaverView {
         Self.sheetRequests += 1
 
         if Self.sheetRequests > 1 {
-            let primer = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 140),
-                                 styleMask: [.titled], backing: .buffered, defer: true)
+            // borderless and clear: a titled window keeps its glass backing even at alpha 0
+            let primer = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                                 styleMask: [.borderless], backing: .buffered, defer: true)
             primer.isReleasedWhenClosed = false
+            primer.isOpaque = false
+            primer.backgroundColor = .clear
+            primer.hasShadow = false
             primer.alphaValue = 0
             primer.ignoresMouseEvents = true
             primer.level = .modalPanel
@@ -175,7 +181,8 @@ final class RainView: ScreenSaverView {
             NSApp.activate(ignoringOtherApps: true)
             primer.makeKeyAndOrderFront(nil)
             primer.orderFrontRegardless()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { primer.orderOut(nil) }
+            Self.primer?.orderOut(nil)
+            Self.primer = primer
         }
 
         let sheet = RainOptionsSheet(onChange: { [weak self] on in
@@ -186,6 +193,24 @@ final class RainView: ScreenSaverView {
         })
         optionsSheet = sheet
         Self.lastSheet = sheet.window
+
+        // The primer has to stay for as long as the sheet is up: taking it away ends the
+        // sheet. So wait until the sheet has come and gone again.
+        if let primer = Self.primer {
+            let window = sheet.window
+            var shown = false
+            var ticks = 0
+            Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
+                ticks += 1
+                if window.isVisible { shown = true }
+                let gone = shown && !window.isVisible
+                let neverCame = !shown && ticks > 20
+                guard gone || neverCame || Self.primer !== primer else { return }
+                timer.invalidate()
+                primer.orderOut(nil)
+                if Self.primer === primer { Self.primer = nil }
+            }
+        }
         return sheet.window
     }
 
