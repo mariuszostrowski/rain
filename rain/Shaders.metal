@@ -274,7 +274,30 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     return float4(col, 1.0);
 }
 
-// The neon clock over the trees scene, added once the trees have been drawn.
+// Among trees a neon sign would be out of place. There the clock is one that stands in
+// the room, on the sill, seen as its reflection in the pane: tubes of amber in autumn
+// and of light green in summer, steady and dim, with the faint second image that double glazing gives. It belongs to the window,
+// so it does not drift with the trees, and it is added once they have been drawn.
+float3 reflectedClock(float2 gs, constant Uniforms& U,
+                      texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, texture2d<float> c3,
+                      sampler s) {
+    float2 cuv = (gs - U.g.xy) / U.g.zw;
+    if (any(cuv < 0.0) || any(cuv > 1.0)) return float3(0.0);
+    float2 core = c0.sample(s, cuv).rg;
+    float2 glow1 = c1.sample(s, cuv).rg;
+    float glow2 = c2.sample(s, cuv).r;
+    float haze = c3.sample(s, cuv).r;
+    float autumn = U.m.y;
+    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), autumn);   // light green | amber
+    float3 hot = mix(float3(0.84, 1.0, 0.80), float3(1.0, 0.86, 0.60), autumn);
+    float3 lit = core.x * (tube * 1.5 + hot * 0.9 * core.x)
+               + glow1.x * tube * 1.2
+               + glow2 * tube * 0.5
+               + haze * tube * 0.15;
+    float3 off = core.y * (tube * 0.05 + 0.012) + glow1.y * tube * 0.015;
+    return lit + off;
+}
+
 fragment float4 clockFragment(FSOut in [[stage_in]],
                               constant Uniforms& U [[buffer(0)]],
                               texture2d<float> clock0 [[texture(1)]],
@@ -282,8 +305,11 @@ fragment float4 clockFragment(FSOut in [[stage_in]],
                               texture2d<float> clock2 [[texture(3)]],
                               texture2d<float> clock3 [[texture(4)]],
                               sampler s [[sampler(0)]]) {
-    float2 gs = float2(in.uv.x * U.a.x, in.uv.y) - U.f.zw;
-    return float4(neonClock(gs, U, clock0, clock1, clock2, clock3, s), 0.0);
+    if (U.h.y < 0.5) return float4(0.0);
+    float2 gs = float2(in.uv.x * U.a.x, in.uv.y);
+    float3 image = reflectedClock(gs, U, clock0, clock1, clock2, clock3, s);
+    float3 ghost = reflectedClock(gs - float2(0.0065, 0.0040), U, clock0, clock1, clock2, clock3, s);
+    return float4((image + ghost * 0.28) * 0.42, 0.0);
 }
 
 // ───────────────────────── trees ─────────────────────────
