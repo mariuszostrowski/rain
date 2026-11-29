@@ -14,8 +14,8 @@ enum SceneKind: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .street: return "City street at night"
-        case .trees:  return "Trees in the breeze"
+        case .street: return RainStrings.cityStreet
+        case .trees:  return RainStrings.treesInTheBreeze
         }
     }
 }
@@ -26,8 +26,8 @@ enum Season: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .summer: return "Summer"
-        case .autumn: return "Autumn"
+        case .summer: return RainStrings.summer
+        case .autumn: return RainStrings.autumn
         }
     }
 }

@@ -89,7 +89,64 @@ enum RainStrings {
         "zh-Hant": ("顯示時鐘", "完成"),
     ]
 
-    private static var entry: (String, String) {
+    /// The scene controls, in the same languages: scene, season, city street at night,
+    /// trees in the breeze, summer, autumn, daylight, lamps, window light, trees,
+    /// restore defaults.
+    private static let sceneTable: [String: [String]] = [
+        "en": ["Scene", "Season", "City street at night", "Trees in the breeze", "Summer", "Autumn", "Daylight", "Lamps", "Window light", "Trees", "Restore Defaults"],
+        "ar": ["المشهد", "الفصل", "شارع المدينة ليلاً", "أشجار في النسيم", "الصيف", "الخريف", "ضوء النهار", "المصابيح", "ضوء النافذة", "الأشجار", "استعادة الإعدادات الافتراضية"],
+        "bg": ["Сцена", "Сезон", "Градска улица през нощта", "Дървета на вятъра", "Лято", "Есен", "Дневна светлина", "Лампи", "Светлина от прозореца", "Дървета", "Възстанови стандартните"],
+        "bn": ["দৃশ্য", "ঋতু", "রাতের শহরের রাস্তা", "হাওয়ায় দোলা গাছ", "গ্রীষ্ম", "শরৎ", "দিনের আলো", "বাতি", "জানালার আলো", "গাছ", "ডিফল্ট পুনরুদ্ধার করুন"],
+        "ca": ["Escena", "Estació", "Carrer de ciutat de nit", "Arbres a la brisa", "Estiu", "Tardor", "Llum de dia", "Fanals", "Llum de la finestra", "Arbres", "Restaura els valors per defecte"],
+        "cs": ["Scéna", "Roční období", "Noční ulice ve městě", "Stromy ve vánku", "Léto", "Podzim", "Denní světlo", "Lampy", "Světlo z okna", "Stromy", "Obnovit výchozí"],
+        "da": ["Scene", "Årstid", "Bygade om natten", "Træer i brisen", "Sommer", "Efterår", "Dagslys", "Lamper", "Lys fra vinduet", "Træer", "Gendan standarder"],
+        "de": ["Szene", "Jahreszeit", "Stadtstraße bei Nacht", "Bäume im Wind", "Sommer", "Herbst", "Tageslicht", "Laternen", "Fensterlicht", "Bäume", "Standard wiederherstellen"],
+        "el": ["Σκηνή", "Εποχή", "Δρόμος της πόλης τη νύχτα", "Δέντρα στο αεράκι", "Καλοκαίρι", "Φθινόπωρο", "Φως ημέρας", "Φανάρια", "Φως παραθύρου", "Δέντρα", "Επαναφορά προεπιλογών"],
+        "es": ["Escena", "Estación", "Calle de ciudad de noche", "Árboles en la brisa", "Verano", "Otoño", "Luz del día", "Farolas", "Luz de la ventana", "Árboles", "Restaurar valores por omisión"],
+        "et": ["Stseen", "Aastaaeg", "Linnatänav öösel", "Puud tuules", "Suvi", "Sügis", "Päevavalgus", "Lambid", "Aknavalgus", "Puud", "Taasta vaikeväärtused"],
+        "fi": ["Näkymä", "Vuodenaika", "Kaupungin katu yöllä", "Puut tuulessa", "Kesä", "Syksy", "Päivänvalo", "Lamput", "Ikkunan valo", "Puut", "Palauta oletukset"],
+        "fr": ["Scène", "Saison", "Rue de ville la nuit", "Arbres dans la brise", "Été", "Automne", "Lumière du jour", "Lampadaires", "Lumière de la fenêtre", "Arbres", "Rétablir les réglages par défaut"],
+        "gu": ["દૃશ્ય", "ઋતુ", "રાત્રે શહેરની શેરી", "પવનમાં ઝૂલતાં વૃક્ષો", "ઉનાળો", "પાનખર", "દિવસનો પ્રકાશ", "દીવા", "બારીનો પ્રકાશ", "વૃક્ષો", "ડિફૉલ્ટ પુનઃસ્થાપિત કરો"],
+        "he": ["סצנה", "עונה", "רחוב עירוני בלילה", "עצים ברוח", "קיץ", "סתיו", "אור יום", "פנסים", "אור מהחלון", "עצים", "שחזור ברירות מחדל"],
+        "hi": ["दृश्य", "ऋतु", "रात में शहर की सड़क", "हवा में झूमते पेड़", "ग्रीष्म", "शरद", "दिन का उजाला", "लैंप", "खिड़की की रोशनी", "पेड़", "डिफ़ॉल्ट रीस्टोर करें"],
+        "hr": ["Prizor", "Godišnje doba", "Gradska ulica noću", "Drveće na povjetarcu", "Ljeto", "Jesen", "Dnevno svjetlo", "Svjetiljke", "Svjetlo s prozora", "Drveće", "Vrati zadano"],
+        "hu": ["Jelenet", "Évszak", "Városi utca éjjel", "Fák a szélben", "Nyár", "Ősz", "Nappali fény", "Lámpák", "Ablakfény", "Fák", "Alapértékek visszaállítása"],
+        "id": ["Adegan", "Musim", "Jalan kota di malam hari", "Pepohonan tertiup angin", "Musim panas", "Musim gugur", "Cahaya siang", "Lampu", "Cahaya jendela", "Pepohonan", "Pulihkan Default"],
+        "it": ["Scena", "Stagione", "Strada di città di notte", "Alberi nella brezza", "Estate", "Autunno", "Luce del giorno", "Lampioni", "Luce della finestra", "Alberi", "Ripristina default"],
+        "ja": ["シーン", "季節", "夜の街角", "そよ風に揺れる木々", "夏", "秋", "日の光", "街灯", "窓明かり", "木々", "デフォルトに戻す"],
+        "kk": ["Көрініс", "Маусым", "Түнгі қала көшесі", "Самалдағы ағаштар", "Жаз", "Күз", "Күндізгі жарық", "Шамдар", "Терезе жарығы", "Ағаштар", "Әдепкіні қалпына келтіру"],
+        "kn": ["ದೃಶ್ಯ", "ಋತು", "ರಾತ್ರಿಯ ನಗರ ಬೀದಿ", "ಗಾಳಿಯಲ್ಲಿ ತೂಗುವ ಮರಗಳು", "ಬೇಸಿಗೆ", "ಶರತ್ಕಾಲ", "ಹಗಲು ಬೆಳಕು", "ದೀಪಗಳು", "ಕಿಟಕಿಯ ಬೆಳಕು", "ಮರಗಳು", "ಡೀಫಾಲ್ಟ್‌ಗಳನ್ನು ಮರುಸ್ಥಾಪಿಸಿ"],
+        "ko": ["장면", "계절", "밤의 도시 거리", "산들바람 속 나무", "여름", "가을", "일광", "가로등", "창문 불빛", "나무", "기본값으로 복원"],
+        "lt": ["Scena", "Metų laikas", "Miesto gatvė naktį", "Medžiai vėjyje", "Vasara", "Ruduo", "Dienos šviesa", "Žibintai", "Lango šviesa", "Medžiai", "Atkurti numatytuosius"],
+        "lv": ["Aina", "Gadalaiks", "Pilsētas iela naktī", "Koki vējā", "Vasara", "Rudens", "Dienasgaisma", "Laternas", "Loga gaisma", "Koki", "Atjaunot noklusējumus"],
+        "ml": ["രംഗം", "ഋതു", "രാത്രിയിലെ നഗരവീഥി", "കാറ്റിലാടുന്ന മരങ്ങൾ", "വേനൽ", "ശരത്കാലം", "പകൽവെളിച്ചം", "വിളക്കുകൾ", "ജനാലവെളിച്ചം", "മരങ്ങൾ", "ഡിഫോൾട്ടുകൾ പുനഃസ്ഥാപിക്കുക"],
+        "mr": ["दृश्य", "ऋतू", "रात्रीचा शहरातील रस्ता", "वाऱ्यावर डोलणारी झाडे", "उन्हाळा", "शरद", "दिवसाचा प्रकाश", "दिवे", "खिडकीचा प्रकाश", "झाडे", "डीफॉल्ट पुनर्संचयित करा"],
+        "ms": ["Adegan", "Musim", "Jalan bandar pada waktu malam", "Pokok ditiup bayu", "Musim panas", "Musim luruh", "Cahaya siang", "Lampu", "Cahaya tingkap", "Pokok", "Pulihkan Lalai"],
+        "nb": ["Scene", "Årstid", "Bygate om natten", "Trær i brisen", "Sommer", "Høst", "Dagslys", "Lykter", "Lys fra vinduet", "Trær", "Gjenopprett standarder"],
+        "nl": ["Scène", "Seizoen", "Stadsstraat bij nacht", "Bomen in de wind", "Zomer", "Herfst", "Daglicht", "Lantaarns", "Licht van het raam", "Bomen", "Herstel standaardwaarden"],
+        "or": ["ଦୃଶ୍ୟ", "ଋତୁ", "ରାତିର ସହର ରାସ୍ତା", "ପବନରେ ଦୋହଲୁଥିବା ଗଛ", "ଗ୍ରୀଷ୍ମ", "ଶରତ", "ଦିନର ଆଲୋକ", "ବତୀ", "ଝରକାର ଆଲୋକ", "ଗଛ", "ଡିଫଲ୍ଟ ପୁନଃସ୍ଥାପନ କରନ୍ତୁ"],
+        "pa": ["ਦ੍ਰਿਸ਼", "ਰੁੱਤ", "ਰਾਤ ਨੂੰ ਸ਼ਹਿਰ ਦੀ ਗਲੀ", "ਹਵਾ ਵਿੱਚ ਝੂਲਦੇ ਰੁੱਖ", "ਗਰਮੀ", "ਪੱਤਝੜ", "ਦਿਨ ਦੀ ਰੌਸ਼ਨੀ", "ਲੈਂਪ", "ਖਿੜਕੀ ਦੀ ਰੌਸ਼ਨੀ", "ਰੁੱਖ", "ਡਿਫੌਲਟ ਰੀਸਟੋਰ ਕਰੋ"],
+        "pl": ["Scena", "Pora roku", "Miejska ulica nocą", "Drzewa na wietrze", "Lato", "Jesień", "Światło dzienne", "Latarnie", "Światło z okna", "Drzewa", "Przywróć domyślne"],
+        "pt": ["Cena", "Estação", "Rua da cidade à noite", "Árvores na brisa", "Verão", "Outono", "Luz do dia", "Lâmpadas", "Luz da janela", "Árvores", "Restaurar padrões"],
+        "ro": ["Scenă", "Anotimp", "Stradă de oraș noaptea", "Copaci în adiere", "Vară", "Toamnă", "Lumina zilei", "Felinare", "Lumina ferestrei", "Copaci", "Restaurează valorile implicite"],
+        "ru": ["Сцена", "Время года", "Городская улица ночью", "Деревья на ветру", "Лето", "Осень", "Дневной свет", "Фонари", "Свет из окна", "Деревья", "Восстановить настройки по умолчанию"],
+        "sk": ["Scéna", "Ročné obdobie", "Nočná ulica v meste", "Stromy vo vánku", "Leto", "Jeseň", "Denné svetlo", "Lampy", "Svetlo z okna", "Stromy", "Obnoviť predvolené"],
+        "sl": ["Prizor", "Letni čas", "Mestna ulica ponoči", "Drevesa v vetriču", "Poletje", "Jesen", "Dnevna svetloba", "Svetilke", "Svetloba z okna", "Drevesa", "Obnovi privzeto"],
+        "sr": ["Сцена", "Годишње доба", "Градска улица ноћу", "Дрвеће на поветарцу", "Лето", "Јесен", "Дневна светлост", "Светиљке", "Светло са прозора", "Дрвеће", "Врати подразумевано"],
+        "sv": ["Scen", "Årstid", "Stadsgata om natten", "Träd i brisen", "Sommar", "Höst", "Dagsljus", "Lyktor", "Ljus från fönstret", "Träd", "Återställ förval"],
+        "ta": ["காட்சி", "பருவம்", "இரவில் நகரத் தெரு", "தென்றலில் அசையும் மரங்கள்", "கோடை", "இலையுதிர் காலம்", "பகல் வெளிச்சம்", "விளக்குகள்", "ஜன்னல் வெளிச்சம்", "மரங்கள்", "இயல்புநிலைகளை மீட்டமை"],
+        "te": ["దృశ్యం", "ఋతువు", "రాత్రి నగర వీధి", "గాలిలో ఊగే చెట్లు", "వేసవి", "శరదృతువు", "పగటి వెలుగు", "దీపాలు", "కిటికీ వెలుగు", "చెట్లు", "డిఫాల్ట్‌లను పునరుద్ధరించు"],
+        "th": ["ฉาก", "ฤดู", "ถนนในเมืองยามค่ำคืน", "ต้นไม้ในสายลม", "ฤดูร้อน", "ฤดูใบไม้ร่วง", "แสงกลางวัน", "โคมไฟ", "แสงจากหน้าต่าง", "ต้นไม้", "คืนค่าเริ่มต้น"],
+        "tr": ["Sahne", "Mevsim", "Gece şehir sokağı", "Esintide ağaçlar", "Yaz", "Sonbahar", "Gün ışığı", "Lambalar", "Pencere ışığı", "Ağaçlar", "Saptanmışlara Dön"],
+        "uk": ["Сцена", "Пора року", "Міська вулиця вночі", "Дерева на вітрі", "Літо", "Осінь", "Денне світло", "Ліхтарі", "Світло з вікна", "Дерева", "Відновити типові"],
+        "ur": ["منظر", "موسم", "رات میں شہر کی گلی", "ہوا میں جھومتے درخت", "گرما", "خزاں", "دن کی روشنی", "لیمپ", "کھڑکی کی روشنی", "درخت", "ڈیفالٹ بحال کریں"],
+        "vi": ["Cảnh", "Mùa", "Phố đêm", "Hàng cây trong gió", "Mùa hè", "Mùa thu", "Ánh sáng ban ngày", "Đèn", "Ánh sáng cửa sổ", "Cây", "Khôi phục mặc định"],
+        "zh-Hans": ["场景", "季节", "夜晚的城市街道", "微风中的树木", "夏季", "秋季", "日光", "路灯", "窗户灯光", "树木", "恢复默认"],
+        "zh-Hant": ["場景", "季節", "夜晚的城市街道", "微風中的樹木", "夏季", "秋季", "日光", "路燈", "窗戶燈光", "樹木", "還原預設值"],
+    ]
+
+    /// The table key for the user's language.
+    private static var language: String {
         for id in Locale.preferredLanguages {
             let locale = Locale(identifier: id)
             let language = locale.language.languageCode?.identifier ?? id
@@ -97,16 +154,31 @@ enum RainStrings {
                 let script = locale.language.script?.identifier
                 let region = locale.region?.identifier
                 let traditional = script == "Hant" || (script == nil && ["TW", "HK", "MO"].contains(region ?? ""))
-                return table[traditional ? "zh-Hant" : "zh-Hans"]!
+                return traditional ? "zh-Hant" : "zh-Hans"
             }
-            if language == "no" || language == "nn" { return table["nb"]! }
-            if let e = table[language] { return e }
+            if language == "no" || language == "nn" { return "nb" }
+            if table[language] != nil { return language }
         }
-        return table["en"]!
+        return "en"
     }
+
+    private static var entry: (String, String) { table[language]! }
+    private static func scene(_ index: Int) -> String { (sceneTable[language] ?? sceneTable["en"]!)[index] }
 
     static var showClock: String { entry.0 }
     static var done: String { entry.1 }
+
+    static var scene: String { scene(0) }
+    static var season: String { scene(1) }
+    static var cityStreet: String { scene(2) }
+    static var treesInTheBreeze: String { scene(3) }
+    static var summer: String { scene(4) }
+    static var autumn: String { scene(5) }
+    static var daylight: String { scene(6) }
+    static var lamps: String { scene(7) }
+    static var windowLight: String { scene(8) }
+    static var trees: String { scene(9) }
+    static var restoreDefaults: String { scene(10) }
 }
 
 // MARK: - Options sheet
@@ -152,7 +224,7 @@ final class RainOptionsSheet: NSObject {
         row.distribution = .fill
         label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
 
-        // The scene behind the glass. These labels are not translated yet.
+        // The scene behind the glass
         scenePopUp.addItems(withTitles: SceneKind.allCases.map(\.title))
         seasonPopUp.addItems(withTitles: Season.allCases.map(\.title))
         for control in [scenePopUp, seasonPopUp, daylight, lamps, windowLight, density] as [NSControl] {
@@ -163,19 +235,19 @@ final class RainOptionsSheet: NSObject {
             [NSTextField(labelWithString: title), control]
         }
         let grid = NSGridView(views: [
-            titled("Scene:", scenePopUp),
-            titled("Season:", seasonPopUp),
-            titled("Daylight:", daylight),
-            titled("Lamps:", lamps),
-            titled("Window light:", windowLight),
-            titled("Trees:", density)
+            titled(RainStrings.scene, scenePopUp),
+            titled(RainStrings.season, seasonPopUp),
+            titled(RainStrings.daylight, daylight),
+            titled(RainStrings.lamps, lamps),
+            titled(RainStrings.windowLight, windowLight),
+            titled(RainStrings.trees, density)
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
         grid.rowSpacing = 10
         grid.row(at: 2).topPadding = 8      // the sliders belong to the trees
 
-        restore.title = "Restore Defaults"
+        restore.title = RainStrings.restoreDefaults
         restore.bezelStyle = .push
         restore.target = self
         restore.action = #selector(restoreDefaults(_:))
