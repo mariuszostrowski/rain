@@ -6,8 +6,8 @@
 //
 //  Keys: 1 street · 2 trees, summer · 3 trees, autumn · R new random scene
 //        O options sheet · F full screen · ⌘Q quit
-//  The trees' settings, each key steps through five levels (the same ones as the
-//  sliders in the options sheet):
+//  The trees' settings, the same ones as the sliders in the options sheet; each key
+//  steps through a few levels:
 //        A daylight · W light from the window · L lamps · T number of trees
 //
 
@@ -21,12 +21,13 @@ final class PreviewController: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var saver: ScreenSaverView?
 
-    // Lighting levels to step through, and where each control stands (the built-in look is the middle one, and for the window light the first: off)
-    private static let ambientLevels: [Double] = [0.55, 0.75, 1.0, 1.3, 1.7]
+    // Levels to step through, and where each key stands. The standard look is 1.0,
+    // and for the window light 0: off.
+    private static let daylightLevels: [Double] = [0.55, 0.75, 1.0, 1.3, 1.7]
     private static let windowLevels: [Double] = [0.0, 0.5, 1.0, 1.8, 3.0]
     private static let lampLevels: [Double] = [0.4, 0.7, 1.0, 1.4, 2.0]
     private static let densityLevels: [Double] = [0.5, 0.75, 1.0, 1.4, 2.0]
-    private var ambient = 2, windowLight = 0, lampLight = 2, density = 2
+    private var daylight = 2, windowLight = 0, lampLight = 2, density = 2
 
     init(saverClass: ScreenSaverView.Type, module: String) {
         self.saverClass = saverClass
@@ -77,7 +78,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         add("Options…", #selector(showOptions), "o")
         add("Full screen", #selector(toggleFullScreen), "f")
         scene.addItem(.separator())
-        add("Trees: next ambient level", #selector(nextAmbient), "a")
+        add("Trees: next daylight level", #selector(nextDaylight), "a")
         add("Trees: next window light level", #selector(nextWindowLight), "w")
         add("Trees: next lamp level", #selector(nextLamps), "l")
         add("Trees: next density", #selector(nextDensity), "t")
@@ -115,13 +116,13 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         reload()
     }
 
-    @objc private func nextAmbient() { ambient = (ambient + 1) % 5; applyLevels() }
-    @objc private func nextWindowLight() { windowLight = (windowLight + 1) % 5; applyLevels() }
-    @objc private func nextLamps() { lampLight = (lampLight + 1) % 5; applyLevels() }
-    @objc private func nextDensity() { density = (density + 1) % 5; applyLevels() }
+    @objc private func nextDaylight() { daylight = (daylight + 1) % Self.daylightLevels.count; applyLevels() }
+    @objc private func nextWindowLight() { windowLight = (windowLight + 1) % Self.windowLevels.count; applyLevels() }
+    @objc private func nextLamps() { lampLight = (lampLight + 1) % Self.lampLevels.count; applyLevels() }
+    @objc private func nextDensity() { density = (density + 1) % Self.densityLevels.count; applyLevels() }
 
     private func applyLevels() {
-        defaults?.set(Self.ambientLevels[ambient], forKey: "daylight")
+        defaults?.set(Self.daylightLevels[daylight], forKey: "daylight")
         defaults?.set(Self.windowLevels[windowLight], forKey: "windowLight")
         defaults?.set(Self.lampLevels[lampLight], forKey: "lamps")
         defaults?.set(Self.densityLevels[density], forKey: "density")
@@ -136,7 +137,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
             let value = (defaults?.object(forKey: key) as? NSNumber)?.doubleValue ?? standard
             return levels.indices.min { abs(levels[$0] - value) < abs(levels[$1] - value) } ?? 0
         }
-        ambient = nearest("daylight", Self.ambientLevels, 1)
+        daylight = nearest("daylight", Self.daylightLevels, 1)
         windowLight = nearest("windowLight", Self.windowLevels, 0)
         lampLight = nearest("lamps", Self.lampLevels, 1)
         density = nearest("density", Self.densityLevels, 1)

@@ -19,7 +19,7 @@ struct Uniforms {
     float4 f; // parallax: street offset (uv), bokeh offset (glass units)
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 g; // neon clock region: x, y, width, height (glass units)
-    float4 h; // neon clock brightness (flicker), enabled, -, -
+    float4 h; // neon clock brightness (flicker), enabled, padding around the digits, -
     float4 m; // scene (0 street, 1 trees), autumn, daylight, wind direction
     float4 l0; // trees: first lamp, foot x, foot y, power | x of the light by the window
     float4 l1; // trees: second lamp | strength of the light by the window
@@ -27,7 +27,9 @@ struct Uniforms {
 };
 struct DropInstance   { float4 a; float4 b; }; // a: x, y, radius, stretch
 struct BokehInstance  { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
-struct SpriteInstance { float4 a; float4 b; float4 c; float4 d; }; // a: x0, y0, x1, y1 | b: r0, r1, softness, opacity | c: rgb, parallax | d: kind, seed
+struct SpriteInstance { float4 a; float4 b; float4 c; float4 d; }; // a: x0, y0, x1, y1 | b: r0, r1, softness, opacity | c: rgb, parallax | d: kind, seed, foot of a trunk
+
+constant float kGroundNear = 0.06;   // trees: perspective of the ground, 1 / depth at the bottom edge
 
 constant float2 kQuad[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };
 
@@ -125,14 +127,16 @@ float3 proceduralStreet(float2 g, float aspect, float4 P) {
 // Grass: a few rows of blades are tested per pixel, nearer rows drawn over farther
 // ones. Rows are spaced evenly in log depth, so on screen they stay as far apart as the
 // blades are tall. Waves of wind roll across and each blade bends from the root.
-float3 grassBlades(float3 soil, float3 grass, float2 g, float aspect, float horizon,
-                   float autumn, float windDir, float t, float sk) {
+// `pixel` is the width of a pixel in glass units.
+float3 grassBlades(float3 soil, float3 grass, float2 g, float pixel, constant Uniforms& U) {
+    float aspect = U.a.x, t = U.a.y;
+    float horizon = U.e.y, sk = U.e.w;
+    float autumn = U.m.y, windDir = U.m.w;
     float gy = (g.y - horizon) / (1.0 - horizon);
     if (gy <= 0.0) return soil;
     const float rowStep = 1.07, spacing = 0.022;
-    float z = 1.0 / (gy + 0.06);
+    float z = 1.0 / (gy + kGroundNear);
     float nearest = floor(log(z) / log(rowStep));
-    float pixel = fwidth(g.x);
     float3 col = soil;
     for (int j = 0; j < 4; j++) {
         float row = nearest - float(j);
@@ -148,7 +152,7 @@ float3 grassBlades(float3 soil, float3 grass, float2 g, float aspect, float hori
             float cell = first + float(i);
             float3 h = hash32(float2(cell, row * 7.0 + sk));
             float height = 0.14 * scale * (0.55 + 0.9 * h.x);
-            float v = (scale - 0.06 - gy) / height;          // 0 at the root, 1 at the tip
+            float v = (scale - kGroundNear - gy) / height;          // 0 at the root, 1 at the tip
             if (v <= 0.0 || v >= 1.0) continue;
             float bx = (cell + 0.15 + 0.7 * h.y - shift) * spacing;
             float gust = 0.5 + 0.5 * sin(t * 0.9 - windDir * bx * 1.1 + zr * 0.8 + sk);
@@ -167,56 +171,61 @@ float3 grassBlades(float3 soil, float3 grass, float2 g, float aspect, float hori
     return col;
 }
 
-// Backdrop for the trees: a dark overcast sky, distant woods and wet grass.
-// P = -, horizon, warm tint, seed.
 // Lamplight lying on the ground around the foot of a lamp, seen at a shallow angle.
 float lampPool(float2 g, float4 lamp) {
     float2 d = (g - lamp.xy - float2(0.0, 0.02)) / float2(0.22, 0.055);
     return lamp.z / pow(1.0 + dot(d, d), 1.5);
 }
 
-float3 proceduralPark(float2 g, float aspect, float4 P, float autumn, float light, float windDir, float t,
-                      float4 lamp0, float4 lamp1, float3 lampColor) {
-    float horizon = P.y;
-    float tint = P.z;
-    float sk = P.w;
+// Backdrop for the trees: a dark overcast sky, distant woods and wet grass.
+float3 proceduralPark(float2 g, constant Uniforms& U) {
+    float aspect = U.a.x, t = U.a.y;
+    float horizon = U.e.y, tint = U.e.z, sk = U.e.w;
+    float autumn = U.m.y, light = U.m.z;
     float y = g.y;
-
-    // sky: heavy cloud overhead, brightest just above the horizon
-    float3 zenith = mix(float3(0.085, 0.095, 0.115), float3(0.105, 0.098, 0.092), tint);
+    float pixel = fwidth(g.x);                       // before any branch
     float3 glow = mix(float3(0.300, 0.320, 0.345), float3(0.360, 0.320, 0.270), tint);
-    float3 sky = mix(zenith, glow, pow(saturate(y / horizon), 2.2));
-    // rain clouds: big dark bellies drifting slowly, ragged at the edges
-    float cloud = fbm(float2(g.x * 0.7 + t * 0.010 + sk, y * 1.6 - sk), 5);
-    float rag = fbm(float2(g.x * 2.6 + t * 0.022 - sk, y * 5.0 + sk), 4);
-    sky *= 0.48 + 0.75 * smoothstep(0.25, 0.80, cloud * 0.75 + rag * 0.25);
-    float3 col = sky;
+    float onGround = smoothstep(horizon - 0.006, horizon + 0.006, y);
+    float3 col = float3(0.0);
 
-    // two ranks of distant woods, fading into the haze, their tops stirring in the wind
-    float3 leaf = mix(float3(0.060, 0.125, 0.050), float3(0.300, 0.170, 0.055), autumn);
-    float sx = g.x + 0.004 * sin(t * 0.8 + g.x * 6.0);
-    float ridge1 = horizon - 0.035 - 0.085 * fbm(float2(sx * 2.6 + sk, 1.7), 4);
-    float3 woods1 = mix(leaf, glow * 0.9, 0.62) * (0.8 + 0.4 * fbm(g * float2(9.0, 6.0) + sk, 3));
-    col = mix(col, woods1, smoothstep(ridge1 - 0.012, ridge1 + 0.012, y));
-    float ridge2 = horizon - 0.008 - 0.050 * fbm(float2(sx * 4.3 + sk + 20.0, 5.1), 4);
-    float3 woods2 = mix(leaf, glow * 0.9, 0.36) * (0.75 + 0.5 * fbm(g * float2(13.0, 8.0) + sk + 9.0, 3));
-    col = mix(col, woods2, smoothstep(ridge2 - 0.010, ridge2 + 0.010, y));
+    if (onGround < 1.0) {
+        // sky: heavy cloud overhead, brightest just above the horizon
+        float3 zenith = mix(float3(0.085, 0.095, 0.115), float3(0.105, 0.098, 0.092), tint);
+        col = mix(zenith, glow, pow(saturate(y / horizon), 2.2));
+        // rain clouds: big dark bellies drifting slowly, ragged at the edges
+        float cloud = fbm(float2(g.x * 0.7 + t * 0.010 + sk, y * 1.6 - sk), 5);
+        float rag = fbm(float2(g.x * 2.6 + t * 0.022 - sk, y * 5.0 + sk), 4);
+        col *= 0.48 + 0.75 * smoothstep(0.25, 0.80, cloud * 0.75 + rag * 0.25);
 
-    // ground: wet grass receding into the haze, duller in autumn.
-    // Fallen leaves are drawn as sprites, pooled under the trees they came from.
-    float gy = saturate((y - horizon) / (1.0 - horizon));
-    float2 gp = float2((g.x - aspect * 0.5) / (gy + 0.06), 1.0 / (gy + 0.06));   // perspective
-    float3 grass = mix(float3(0.045, 0.085, 0.026), float3(0.070, 0.072, 0.028), autumn);
-    grass *= 0.55 + 0.9 * fbm(gp * float2(2.4, 1.1) + sk + 5.0, 4);
-    grass *= mix(1.0, 0.6, gy);
-    grass = grassBlades(grass * 0.55, grass * 1.25, g, aspect, horizon, autumn, windDir, t, sk);
-    grass *= 1.0 + lampColor * (lampPool(g, lamp0) + lampPool(g, lamp1)) * 3.0 / max(light, 0.05);
-    // light from the window we are looking through falls on the grass just outside
-    float2 wd = (g - float2(lamp0.w, 1.15)) / float2(0.75, 0.42);
-    grass *= 1.0 + float3(1.0, 0.78, 0.50) * lamp1.w * 0.8 / (max(light, 0.05) * pow(1.0 + dot(wd, wd), 2.0));
-    float3 ground = mix(grass, glow * 0.55, 0.55 * exp(-gy * 7.0));
+        // two ranks of distant woods, fading into the haze, their tops stirring in the wind
+        float3 leaf = mix(float3(0.060, 0.125, 0.050), float3(0.300, 0.170, 0.055), autumn);
+        float sx = g.x + 0.004 * sin(t * 0.8 + g.x * 6.0);
+        float ridge1 = horizon - 0.035 - 0.085 * fbm(float2(sx * 2.6 + sk, 1.7), 4);
+        float3 woods1 = mix(leaf, glow * 0.9, 0.62) * (0.8 + 0.4 * fbm(g * float2(9.0, 6.0) + sk, 3));
+        col = mix(col, woods1, smoothstep(ridge1 - 0.012, ridge1 + 0.012, y));
+        float ridge2 = horizon - 0.008 - 0.050 * fbm(float2(sx * 4.3 + sk + 20.0, 5.1), 4);
+        float3 woods2 = mix(leaf, glow * 0.9, 0.36) * (0.75 + 0.5 * fbm(g * float2(13.0, 8.0) + sk + 9.0, 3));
+        col = mix(col, woods2, smoothstep(ridge2 - 0.010, ridge2 + 0.010, y));
+    }
 
-    col = mix(col, ground, smoothstep(horizon - 0.006, horizon + 0.006, y));
+    if (onGround > 0.0) {
+        // ground: wet grass receding into the haze, duller in autumn.
+        // Fallen leaves are drawn as sprites, pooled under the trees they came from.
+        float gy = saturate((y - horizon) / (1.0 - horizon));
+        float2 gp = float2(g.x - aspect * 0.5, 1.0) / (gy + kGroundNear);
+        float3 grass = mix(float3(0.045, 0.085, 0.026), float3(0.070, 0.072, 0.028), autumn);
+        grass *= 0.55 + 0.9 * fbm(gp * float2(2.4, 1.1) + sk + 5.0, 4);
+        grass *= mix(1.0, 0.6, gy);
+        grass = grassBlades(grass * 0.55, grass * 1.25, g, pixel, U);
+        // lamplight and window light are given relative to the daylight they add to
+        float dim = max(light, 0.05);
+        grass *= 1.0 + U.lc.rgb * (lampPool(g, U.l0) + lampPool(g, U.l1)) * 3.0 / dim;
+        // light from the window we are looking through falls on the grass just outside
+        float2 wd = (g - float2(U.l0.w, 1.15)) / float2(0.75, 0.42);
+        grass *= 1.0 + float3(1.0, 0.78, 0.50) * U.l1.w * 0.8 / (dim * pow(1.0 + dot(wd, wd), 2.0));
+        float3 ground = mix(grass, glow * 0.55, 0.55 * exp(-gy * 7.0));
+        col = mix(col, ground, onGround);
+    }
     return col * light;
 }
 
@@ -262,7 +271,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     float2 uvS = (in.uv - 0.5) / U.k.w + 0.5 + U.f.xy;   // parallax: far street
     float2 g = float2(uvS.x * aspect, uvS.y);
     float3 col;
-    if (U.m.x > 0.5)      col = proceduralPark(g, aspect, U.e, U.m.y, U.m.z, U.m.w, U.a.y, U.l0, U.l1, U.lc.rgb);
+    if (U.m.x > 0.5)      col = proceduralPark(g, U);
     else if (U.c.y > 0.5) col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
     else                  col = proceduralStreet(g, aspect, U.e);
     // the sign hangs just behind the glass: it drifts with the bokeh layer.
@@ -283,7 +292,9 @@ struct SpriteVOut {
     float2 radii [[flat]];
     float softness [[flat]];
     float4 color [[flat]];        // rgb, opacity
-    float3 kind [[flat]];         // 0 clump, 1 oval leaf, 2 bark, 3 palmate leaf, 4 light | seed | foot of a trunk
+    float kind [[flat]];          // 0 clump, 1 oval leaf, 2 bark, 3 palmate leaf, 4 light
+    float seed [[flat]];          // leaves: a phase, 0…2π
+    float foot [[flat]];          // 1 where a trunk meets the ground
 };
 
 // Branches, leaves and clumps of foliage, drawn back to front.
@@ -304,6 +315,8 @@ vertex SpriteVOut spriteVertex(uint vid [[vertex_id]],
     float2 g = sp.a.xy + ax * local.x + ay * local.y;
     // parallax: far trees move with the backdrop, near ones up to three times as far
     g -= U.f.xy * float2(aspect, 1.0) * (1.0 + 2.0 * sp.c.w);
+    float2 centre = float2(aspect * 0.5, 0.5);
+    g = (g - centre) * U.k.w + centre;                    // the backdrop's zoom
     SpriteVOut o;
     o.position = float4(glassToClip(g, aspect), 0.0, 1.0);
     o.local = local;
@@ -311,7 +324,9 @@ vertex SpriteVOut spriteVertex(uint vid [[vertex_id]],
     o.radii = sp.b.xy;
     o.softness = sp.b.z;
     o.color = float4(sp.c.rgb, sp.b.w);
-    o.kind = sp.d.xyz;
+    o.kind = sp.d.x;
+    o.seed = sp.d.y;
+    o.foot = sp.d.z;
     return o;
 }
 
@@ -319,9 +334,9 @@ fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
     float len = max(in.length, 1e-6);
     float t = saturate(in.local.x / len);
     float r = mix(in.radii.x, in.radii.y, t);
-    float kind = in.kind.x;
-    float seed = in.kind.y;
-    float fold = seed > 3.14159 ? 1.0 : -1.0;       // which half of a leaf catches the light
+    float kind = in.kind;
+    float seed = in.seed;
+    float fold = seed > M_PI_F ? 1.0 : -1.0;        // which half of a leaf catches the light
     float3 col = in.color.rgb;
     float d;
 
@@ -363,7 +378,7 @@ fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
     } else {
         d = length(in.local - float2(t * in.length, 0.0)) - r;
         if (kind > 1.5) {
-            if (in.kind.z > 0.5 && in.local.x < in.length) {
+            if (in.foot > 0.5 && in.local.x < in.length) {
                 // the foot of a trunk: it widens gently into its roots, more on one side than
                 // the other and never quite evenly, and meets the ground along a shallow,
                 // uneven curve, as a round column does when seen from a little above
@@ -378,6 +393,7 @@ fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
                            + 0.16 * r * (vnoise(float2(yy * 2.5 + seed * 17.0, 4.0)) - 0.5);
                 d = max(abs(in.local.y) - r, sill - in.local.x);
             }
+            if (d >= in.softness) return float4(0.0);   // outside the limb: skip the bark
             // bark: a rounded limb lit from the sky, furrowed along its length, with patches of moss
             float across = clamp(in.local.y / r, -1.0, 1.0);
             float round = sqrt(1.0 - across * across);
@@ -572,14 +588,7 @@ float3 shadeBead(float3 base, Bead b, float2 uv, float2 toUV, float strength,
     return mix(base, col * 1.05, b.mask * strength);
 }
 
-// Among trees a neon sign would be out of place. There the clock is one that stands in
-// the room behind us, mirrored faintly in the pane: tubes of amber in autumn and of
-// light green in summer, steady, with the second image that double glazing gives.
-// A reflection is not sharp
-// (the camera is focused on the glass, and the clock is a step further away), it is
-// weak, it shows best against the dark and where the glass is clear, and what it
-// shows stands on something. So the clock is soft, sits low where a table by the
-// window would be, lights the table top a little and is mirrored in its polish.
+// The clock's tubes out of focus: `blur` 0 keeps the core, 1 leaves only the glow.
 float3 softClock(float2 q, float3 tube, constant Uniforms& U,
                  texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s, float blur) {
     float2 cuv = (q - U.g.xy) / U.g.zw;
@@ -590,16 +599,20 @@ float3 softClock(float2 q, float3 tube, constant Uniforms& U,
     return tube * mix(core * 0.9 + glow1 * 1.5 + glow2 * 0.5, glow1 * 0.5 + glow2 * 1.6, blur);
 }
 
+// Among trees a neon sign would be out of place. There the clock stands on a table in
+// the room behind us and is mirrored faintly in the pane: soft, steady, amber in autumn
+// and light green in summer, doubled by the second pane, and mirrored again in the
+// polish of the table top. It shows best against the dark and where the glass is clear.
 float3 paneReflection(float2 uv, float aspect, float fog, float3 behind, constant Uniforms& U,
-                      texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, texture2d<float> c3,
-                      sampler s) {
+                      texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s) {
     if (U.m.x < 0.5 || U.h.y < 0.5) return float3(0.0);
-    const float padding = 0.24;                       // NeonClock's margin for its glow
+    const float padding = U.h.z;
     const float table = 0.875;                        // where the table top meets the clock
-    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), U.m.y);
     float2 gs = float2(uv.x * aspect, uv.y);
     // NeonClock lays the digits out in the top-right corner; bring them down to the table
     float drop = table - 0.012 - (U.g.y + U.g.w - padding);
+    if (gs.y < U.g.y + drop) return float3(0.0);      // above the clock there is nothing
+    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), U.m.y);
     float middle = U.g.x + U.g.z * 0.5;
     float reach = (gs.x - middle) / (U.g.z * 0.5 - padding + 0.10);
 
@@ -631,7 +644,6 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
                                   texture2d<float> clock0 [[texture(4)]],
                                   texture2d<float> clock1 [[texture(5)]],
                                   texture2d<float> clock2 [[texture(6)]],
-                                  texture2d<float> clock3 [[texture(7)]],
                                   sampler s [[sampler(0)]]) {
     float2 uv = in.uv;                                   // screen: the scene behind the glass
     float2 uvG = (uv - 0.5) / U.k.z + 0.5 + U.k.xy;      // parallax: the pane, nearest layer
@@ -687,7 +699,7 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     dropCol += lower * blurCol * 0.7;                                // back-light gathered at the lower edge
 
     float3 col = mix(glass, dropCol, dropMask);
-    col += paneReflection(uv, aspect, fog, col, U, clock0, clock1, clock2, clock3, s);
+    col += paneReflection(uv, aspect, fog, col, U, clock0, clock1, clock2, s);
 
     // ── camera
     col = aces(col * 1.1);

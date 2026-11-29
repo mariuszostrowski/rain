@@ -5,7 +5,7 @@
 //  Frame pipeline:
 //   1. scene     – night street (photo or procedural) + procedural bokeh,
 //                  or a row of trees drawn as soft sprites                  (½ res, HDR)
-//                  trees are then put slightly out of focus as a whole     (½ res, MPS)
+//   1b. defocus  – trees only: the scene put slightly out of focus as a whole (½ res, MPS)
 //   2. blur      – heavy gaussian of the scene, seen through condensation  (⅙ res, MPS)
 //   3. water     – drops splatted as metaballs: R = height, G = height·radius (½ res)
 //   4. fog       – persistent condensation map: R = fog, G = wetness       (½ res, ping-pong)
@@ -29,7 +29,7 @@ struct RainUniforms {
     var f: SIMD4<Float> // parallax: street offset (uv), bokeh offset (glass units)
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
-    var h: SIMD4<Float> // neon clock brightness (flicker), enabled, -, -
+    var h: SIMD4<Float> // neon clock brightness (flicker), enabled, padding around the digits, -
     var m: SIMD4<Float> // scene (0 street, 1 trees), autumn, daylight, wind direction
     var l0: SIMD4<Float> // trees: first lamp, foot x, foot y, power | x of the light by the window
     var l1: SIMD4<Float> // trees: second lamp | strength of the light by the window
@@ -111,6 +111,7 @@ final class RainRenderer {
     private static let streetShift: Float = 0.006   // far street (uv)
     private static let bokehShift: Float = 0.016    // out-of-focus lights
     private static let glassShift: Float = 0.030    // the pane with its drops (nearest)
+    private static let foliageShift: Float = 0.0132 // trees: highlights among the leaves
 
     init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool, settings: RainSettings = RainSettings()) {
         guard let device = layer.device ?? MTLCreateSystemDefaultDevice(),
@@ -266,15 +267,10 @@ final class RainRenderer {
         if let trees { (u.l0, u.l1, u.lc) = trees.lampParams }
         let cam = cameraPosition()
         let street = -cam * Self.streetShift
-        let lights = -cam * Self.bokehShift
         let pane = -cam * Self.glassShift
+        // among trees the bokeh layer holds highlights in the foliage, which drift with it
+        let lights = trees == nil ? -cam * Self.bokehShift : cam * Self.foliageShift
         u.f = SIMD4(street.x, street.y, lights.x * aspect, lights.y)
-        if trees != nil {
-            // highlights in the foliage drift with the trees they sit in
-            let drift = cam * Self.streetShift * 2.2
-            u.f.z = drift.x * aspect
-            u.f.w = drift.y
-        }
         // Each layer is zoomed just enough that its edges never come into view
         u.k = SIMD4(pane.x, pane.y, 1 + 2.2 * Self.glassShift, 1 + 2.2 * Self.streetShift)
         needsFogInit = false
@@ -292,7 +288,7 @@ final class RainRenderer {
         if clockEnabled {
             let sign = clock.update(dt: dt, aspect: aspect, commandBuffer: cb)
             u.g = sign.region
-            u.h = SIMD4(sign.level, 1, 0, 0)
+            u.h = SIMD4(sign.level, 1, Float(NeonClock.padding), 0)
             clockTextures = clock.textures
         }
 
@@ -321,13 +317,14 @@ final class RainRenderer {
             enc.endEncoding()
         }
 
-        // 2. Heavy blur for the condensation layer
-        // The street is nothing but out-of-focus lights; the trees get their defocus here.
+        // 1b. The street is nothing but out-of-focus lights; the trees get their defocus here
         var viewTex = sceneTex
         if let defocus, let softTex {
             defocus.encode(commandBuffer: cb, sourceTexture: sceneTex, destinationTexture: softTex)
             viewTex = softTex
         }
+
+        // 2. Heavy blur for the condensation layer
         scaler.encode(commandBuffer: cb, sourceTexture: viewTex, destinationTexture: smallTex)
         gaussian.encode(commandBuffer: cb, sourceTexture: smallTex, destinationTexture: blurTex)
 
@@ -365,7 +362,7 @@ final class RainRenderer {
             enc.setFragmentTexture(waterTex, index: 2)
             enc.setFragmentTexture(fogDst, index: 3)
             // among trees the clock is a reflection in the pane, added here (paneReflection)
-            for i in 0..<4 {
+            for i in 0..<3 {
                 enc.setFragmentTexture(i < clockTextures.count ? clockTextures[i] : blank, index: 4 + i)
             }
             enc.setFragmentSamplerState(sampler, index: 0)

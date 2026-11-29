@@ -163,22 +163,22 @@ enum RainStrings {
     }
 
     private static var entry: (String, String) { table[language]! }
-    private static func scene(_ index: Int) -> String { (sceneTable[language] ?? sceneTable["en"]!)[index] }
+    private static func sceneEntry(_ index: Int) -> String { (sceneTable[language] ?? sceneTable["en"]!)[index] }
 
     static var showClock: String { entry.0 }
     static var done: String { entry.1 }
 
-    static var scene: String { scene(0) }
-    static var season: String { scene(1) }
-    static var cityStreet: String { scene(2) }
-    static var treesInTheBreeze: String { scene(3) }
-    static var summer: String { scene(4) }
-    static var autumn: String { scene(5) }
-    static var daylight: String { scene(6) }
-    static var lamps: String { scene(7) }
-    static var windowLight: String { scene(8) }
-    static var trees: String { scene(9) }
-    static var restoreDefaults: String { scene(10) }
+    static var scene: String { sceneEntry(0) }
+    static var season: String { sceneEntry(1) }
+    static var cityStreet: String { sceneEntry(2) }
+    static var treesInTheBreeze: String { sceneEntry(3) }
+    static var summer: String { sceneEntry(4) }
+    static var autumn: String { sceneEntry(5) }
+    static var daylight: String { sceneEntry(6) }
+    static var lamps: String { sceneEntry(7) }
+    static var windowLight: String { sceneEntry(8) }
+    static var trees: String { sceneEntry(9) }
+    static var restoreDefaults: String { sceneEntry(10) }
 }
 
 // MARK: - Options sheet

@@ -90,7 +90,8 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), the street's t
 | `RainRenderer.swift` | Metal pipeline |
 | `DropSimulation.swift` | Water on glass |
 | `BokehField.swift` | The street behind it |
-| `TreeField.swift` | The trees behind it |
+| `TreeField.swift` | The trees behind it: wind, motion and drawing |
+| `TreeGrowth.swift` | How that scene is laid out and its trees are grown |
 | `NeonClock.swift` | The neon clock sign and its flicker |
 | `RainOptions.swift` | Settings, the Options sheet and its translations |
 | `Settings.swift` | Scene, season and the trees' lighting and density |

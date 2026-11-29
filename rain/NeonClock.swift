@@ -20,7 +20,7 @@ import simd
 final class NeonClock {
 
     private static let fontSize: CGFloat = 0.12      // glass units (fraction of screen height)
-    private static let padding: CGFloat = 0.24       // room for the widest glow
+    static let padding: CGFloat = 0.24               // room for the widest glow
     private static let margin: Float = 0.07          // from the top and right edges
     private static let pixelsPerUnit: CGFloat = 1100
     /// Gaussian radii in glass units: tube core, inner glow, outer glow, haze.
