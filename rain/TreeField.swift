@@ -18,7 +18,7 @@ import simd
 
 final class TreeField {
 
-    static let maxSprites = 98_304
+    static let maxSprites = 131_072
     /// Daylight scatters far more in the mist than street lights do, so the
     /// condensation is kept a little thinner than at night.
     static let fogStrength: Float = 0.9
@@ -167,7 +167,7 @@ final class TreeField {
 
     private let season: Season
     private let detail: Float
-    private let tuning: Tuning
+    private let settings: RainSettings
     private var rng: RandomGenerator
     private var trees: [Tree] = []
     private var falling: [FallingLeaf] = []
@@ -201,17 +201,17 @@ final class TreeField {
         let c = lamps.first?.color ?? .zero
         var first = foot(0), second = foot(1)
         first.w = nearLightX
-        second.w = tuning.nearLight
+        second.w = settings.windowLight
         return (first, second, SIMD4(c.x, c.y, c.z, 0))
     }
     /// scene = trees, autumn, daylight, wind direction
     var modeParams: SIMD4<Float> { SIMD4(1, season == .autumn ? 1 : 0, daylight, windDir) }
 
-    init(seed: UInt64, season: Season, detail: Float, tuning: Tuning = Tuning()) {
+    init(seed: UInt64, settings: RainSettings, detail: Float) {
         self.rng = RandomGenerator(seed: seed)
-        self.season = season
+        self.season = settings.season
         self.detail = detail
-        self.tuning = tuning
+        self.settings = settings
         sprites.reserveCapacity(Self.maxSprites)
     }
 
@@ -290,7 +290,7 @@ final class TreeField {
     private func windowLight(at p: SIMD2<Float>, nearness: Float) -> SIMD3<Float> {
         let d = (p - SIMD2(nearLightX, 1.15)) / 0.80
         let f = 1 / (1 + simd_dot(d, d))
-        return Self.windowGlow * (tuning.nearLight * f * f * nearness * nearness.squareRoot())
+        return Self.windowGlow * (settings.windowLight * f * f * nearness * nearness.squareRoot())
     }
 
     /// A surface of the given colour with the lamplight and the light from the window
@@ -323,24 +323,28 @@ final class TreeField {
         tint = rng.chance(0.35) ? rng.range(0.5, 1.0) : rng.range(0.0, 0.25)
         backdropSeed = rng.range(0, 100)
         daylight = rng.range(0.15, 0.195) * (season == .autumn ? 0.84 : 1)   // bright leaves need less light
-        daylight *= tuning.ambient
+        daylight *= settings.daylight
         nearLightX = aspect * rng.range(0.25, 0.75)
         softness = rng.range(0.0040, 0.0054)
         windDir = rng.chance(0.5) ? 1 : -1
         windPhase = SIMD3(rng.range(0, 6.283), rng.range(0, 6.283), rng.range(0, 6.283))
-        let detail = self.detail
-        func perTwig(_ n: Int) -> Int { max(2, Int(Float(n) * detail)) }
+        // crowded crowns hide one another, so each tree gets by with fewer leaves
+        let detail = self.detail * min(1, 1.15 / settings.density)
+        func perTwig(_ n: Int) -> Int { max(2, Int((Float(n) * detail).rounded())) }
 
         // The trees just outside the window, crowns filling the upper part of the view.
         // Oval-leaved and maple-leaved trees alternate, so both kinds are always there.
-        let count = 2 + (rng.chance(0.5) ? 1 : 0)
+        // Some stand a little further back and look smaller.
+        let density = settings.density
+        let count = min(max(Int((3.0 + rng.unit()) * density), 1), 7)
         let firstPalmate = rng.chance(0.5)
         var near: [(base: SIMD2<Float>, style: Style)] = []
         for i in 0..<count {
             let slot = (Float(i) + rng.range(0.2, 0.8)) / Float(count)
-            let size = rng.range(1.05, 1.45)
+            let back = i % 2 == 1 ? rng.range(0.3, 1.0) : rng.range(0.0, 0.3)   // 0 by the window
+            let size = rng.range(1.15, 1.45) * (1 - 0.28 * back)
             let palmate = (i % 2 == 0) == firstPalmate
-            near.append((SIMD2(aspect * (0.04 + 0.92 * slot), rng.range(0.86, 1.0)),
+            near.append((SIMD2(aspect * (0.04 + 0.92 * slot), rng.range(0.92, 1.0) - 0.11 * back),
                          Style(size: size, levels: 7, haze: rng.range(0.03, 0.08),
                                parallax: 0.6, softness: softness,
                                leafLength: size * (palmate ? 0.026 : 0.021),
@@ -352,15 +356,19 @@ final class TreeField {
         // so they are placed before any tree is grown.
         var gaps: [Float] = []
         let trunks = ([0] + near.map(\.base.x).sorted() + [aspect])
-        for i in 1..<trunks.count where trunks[i] - trunks[i - 1] > 0.22 {
-            gaps.append((trunks[i] + trunks[i - 1]) * 0.5 + rng.range(-0.04, 0.04))
+        var widest: [(width: Float, middle: Float)] = []
+        for i in 1..<trunks.count {
+            widest.append((trunks[i] - trunks[i - 1], (trunks[i] + trunks[i - 1]) * 0.5))
+        }
+        for gap in widest.sorted(by: { $0.width > $1.width }).prefix(3) {
+            gaps.append(gap.middle + rng.range(-0.25, 0.25) * gap.width)
         }
         let warm = rng.chance(0.6) ? SIMD3<Float>(1.0, 0.60, 0.26) : SIMD3<Float>(1.0, 0.80, 0.56)
         for _ in 0..<min(gaps.count, 1 + (rng.chance(0.5) ? 1 : 0)) {
             let x = gaps.remove(at: Int(rng.unit() * Float(gaps.count)) % gaps.count)
             let foot = SIMD2(x, horizon + rng.range(0.09, 0.15))
             lamps.append(Lamp(head: foot - SIMD2(0, rng.range(0.27, 0.34)), foot: foot,
-                              color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2) * tuning.lamps))
+                              color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2) * settings.lamps))
         }
         for i in lamps.indices {
             for _ in 0..<Int(260 * detail) {
@@ -393,7 +401,18 @@ final class TreeField {
             trees.append(makeTree(base: SIMD2(x, horizon + rng.range(0.015, 0.05)),
                                   Style(size: rng.range(0.27, 0.40), levels: 5, haze: rng.range(0.30, 0.42),
                                         parallax: 0.1, softness: softness * 2, leavesPerTwig: perTwig(4))))
-            x += rng.range(0.20, 0.42)
+            x += rng.range(0.15, 0.32) / density
+        }
+
+        // Between that row and the trees by the window, a scatter of trees at middle distance
+        for _ in 0..<Int((2.0 + rng.unit() * 1.5) * density) {
+            let size = rng.range(0.55, 0.80)
+            let palmate = rng.chance(0.5)
+            trees.append(makeTree(base: SIMD2(rng.range(0, aspect), horizon + rng.range(0.07, 0.17)),
+                                  Style(size: size, levels: 6, haze: rng.range(0.14, 0.22),
+                                        parallax: 0.3, softness: softness * 1.4,
+                                        leafLength: size * (palmate ? 0.028 : 0.023),
+                                        leavesPerTwig: perTwig(palmate ? 3 : 4), palmate: palmate)))
         }
         lampLayer = trees.count
 

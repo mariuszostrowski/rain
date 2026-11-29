@@ -160,7 +160,7 @@ final class RainRenderer {
         let loaded = showsTrees ? nil : Self.loadPhoto(device: device, bundle: bundle)
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device) else { return nil }
 
-        let seed64 = settings.tuning.seed != 0 ? settings.tuning.seed
+        let seed64 = settings.seed != 0 ? settings.seed
             : UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1
 
         self.layer = layer
@@ -183,8 +183,7 @@ final class RainRenderer {
         self.simulation = DropSimulation(seed: seed64, detail: isPreview ? 0.6 : 1.0)
         self.bokeh = BokehField(seed: seed64 &* 2_654_435_761)
         self.trees = showsTrees
-            ? TreeField(seed: seed64 &* 0xD6E8_FEB8_6659_FD93, season: settings.season,
-                        detail: isPreview ? 0.5 : 1.0, tuning: settings.tuning)
+            ? TreeField(seed: seed64 &* 0xD6E8_FEB8_6659_FD93, settings: settings, detail: isPreview ? 0.5 : 1.0)
             : nil
         self.seed = Float(seed64 % 1000) / 1000.0
         var phaseRNG = RandomGenerator(seed: seed64 &* 0x9E37_79B9)

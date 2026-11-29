@@ -6,8 +6,9 @@
 //
 //  Keys: 1 street · 2 trees, summer · 3 trees, autumn · R new random scene
 //        O options sheet · F full screen · ⌘Q quit
-//  Lighting of the trees, each key steps through five levels:
-//        A ambient daylight · W light from the window · L lamps
+//  The trees' settings, each key steps through five levels (the same ones as the
+//  sliders in the options sheet):
+//        A daylight · W light from the window · L lamps · T number of trees
 //
 
 import AppKit
@@ -24,7 +25,8 @@ final class PreviewController: NSObject, NSApplicationDelegate {
     private static let ambientLevels: [Double] = [0.55, 0.75, 1.0, 1.3, 1.7]
     private static let windowLevels: [Double] = [0.0, 0.5, 1.0, 1.8, 3.0]
     private static let lampLevels: [Double] = [0.4, 0.7, 1.0, 1.4, 2.0]
-    private var ambient = 2, windowLight = 0, lampLight = 2
+    private static let densityLevels: [Double] = [0.5, 0.75, 1.0, 1.4, 2.0]
+    private var ambient = 2, windowLight = 0, lampLight = 2, density = 2
 
     init(saverClass: ScreenSaverView.Type, module: String) {
         self.saverClass = saverClass
@@ -35,8 +37,9 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        defaults?.set(Int.random(in: 1...Int(Int32.max)), forKey: "tuneSeed")
-        applyLighting()
+        defaults?.set(Int.random(in: 1...Int(Int32.max)), forKey: "previewSeed")
+        readLevels()
+        showLevels()
         window.collectionBehavior = [.fullScreenPrimary]
         window.center()
         buildMenu()
@@ -77,6 +80,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         add("Trees: next ambient level", #selector(nextAmbient), "a")
         add("Trees: next window light level", #selector(nextWindowLight), "w")
         add("Trees: next lamp level", #selector(nextLamps), "l")
+        add("Trees: next density", #selector(nextDensity), "t")
         sceneItem.submenu = scene
         main.addItem(sceneItem)
         NSApp.mainMenu = main
@@ -106,29 +110,54 @@ final class PreviewController: NSObject, NSApplicationDelegate {
     @objc private func showAutumn() { choose(scene: 1, season: 1) }
     /// A different scene; the lighting keys then keep it, so that levels can be compared.
     @objc private func newScene() {
-        defaults?.set(Int.random(in: 1...Int(Int32.max)), forKey: "tuneSeed")
+        defaults?.set(Int.random(in: 1...Int(Int32.max)), forKey: "previewSeed")
         defaults?.synchronize()
         reload()
     }
 
-    @objc private func nextAmbient() { ambient = (ambient + 1) % 5; applyLighting(); reload() }
-    @objc private func nextWindowLight() { windowLight = (windowLight + 1) % 5; applyLighting(); reload() }
-    @objc private func nextLamps() { lampLight = (lampLight + 1) % 5; applyLighting(); reload() }
+    @objc private func nextAmbient() { ambient = (ambient + 1) % 5; applyLevels() }
+    @objc private func nextWindowLight() { windowLight = (windowLight + 1) % 5; applyLevels() }
+    @objc private func nextLamps() { lampLight = (lampLight + 1) % 5; applyLevels() }
+    @objc private func nextDensity() { density = (density + 1) % 5; applyLevels() }
 
-    private func applyLighting() {
-        let a = Self.ambientLevels[ambient], w = Self.windowLevels[windowLight], l = Self.lampLevels[lampLight]
-        defaults?.set(a, forKey: "tuneAmbient")
-        defaults?.set(w, forKey: "tuneNearLight")
-        defaults?.set(l, forKey: "tuneLamps")
+    private func applyLevels() {
+        defaults?.set(Self.ambientLevels[ambient], forKey: "daylight")
+        defaults?.set(Self.windowLevels[windowLight], forKey: "windowLight")
+        defaults?.set(Self.lampLevels[lampLight], forKey: "lamps")
+        defaults?.set(Self.densityLevels[density], forKey: "density")
         defaults?.synchronize()
-        window.title = String(format: "Rain preview  ·  A ambient %.2f (%d/5)  ·  W window light %.1f (%d/5)  ·  L lamps %.1f (%d/5)  ·  1 2 3 scene  R new  O options  F full screen",
-                              a, ambient + 1, w, windowLight + 1, l, lampLight + 1)
+        showLevels()
+        reload()
     }
+
+    /// Starts each key at the level nearest to what is stored, e.g. from the options sheet.
+    private func readLevels() {
+        func nearest(_ key: String, _ levels: [Double], _ standard: Double) -> Int {
+            let value = (defaults?.object(forKey: key) as? NSNumber)?.doubleValue ?? standard
+            return levels.indices.min { abs(levels[$0] - value) < abs(levels[$1] - value) } ?? 0
+        }
+        ambient = nearest("daylight", Self.ambientLevels, 1)
+        windowLight = nearest("windowLight", Self.windowLevels, 0)
+        lampLight = nearest("lamps", Self.lampLevels, 1)
+        density = nearest("density", Self.densityLevels, 1)
+    }
+
+    private func showLevels() {
+        func stored(_ key: String, _ standard: Double) -> Double {
+            (defaults?.object(forKey: key) as? NSNumber)?.doubleValue ?? standard
+        }
+        window.title = String(format: "Rain preview  ·  A daylight %.2f  ·  W window light %.2f  ·  L lamps %.2f  ·  T trees %.2f  ·  1 2 3 scene  R new  O options  F full screen",
+                              stored("daylight", 1), stored("windowLight", 0), stored("lamps", 1), stored("density", 1))
+    }
+
     @objc private func toggleFullScreen() { window.toggleFullScreen(nil) }
 
     @objc private func showOptions() {
         guard let saver, saver.hasConfigureSheet, let sheet = saver.configureSheet else { return }
-        window.beginSheet(sheet) { _ in }
+        window.beginSheet(sheet) { [weak self] _ in
+            self?.readLevels()
+            self?.showLevels()
+        }
     }
 }
 

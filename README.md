@@ -35,7 +35,12 @@ A second scene swaps the night street for a rainy day outdoors: a stand of trees
 
 Like the street, the trees are out of focus (the camera looks at the glass) and each run grows a new stand under a different sky.
 
-To switch, open **System Settings → Screen Saver**, select Rain and click **Options…**. Pick the scene and, for the trees, the season.
+To switch, open **System Settings → Screen Saver**, select Rain and click **Options…**. Pick the scene and, for the trees, the season. Four sliders shape the trees scene:
+
+- **Daylight**: how much light is left in the sky
+- **Lamps**: how bright the lamps among the trees are
+- **Window light**: light from your own window falling on what is close (off by default)
+- **Trees**: how many trees there are
 
 ## Requirements
 
