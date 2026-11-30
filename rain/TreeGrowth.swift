@@ -19,6 +19,7 @@ extension TreeField {
         glints.removeAll()
         lamps.removeAll()
         streaks.removeAll()
+        downpour.removeAll()
         mist.removeAll()
         windows.removeAll()
 
@@ -75,7 +76,7 @@ extension TreeField {
                               color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2) * settings.lamps))
         }
         for i in lamps.indices where lamps[i].power > 0 {
-            for _ in 0..<Int(520 * detail) {     // every other one is kept for heavy rain
+            for _ in 0..<Int(260 * detail) * Self.heavyRainDrops {      // most are kept for heavy rain
                 let front = rng.chance(0.35)
                 streaks.append(Streak(lamp: i, dx: rng.range(-0.30, 0.30),
                                       phase: rng.unit(), speed: rng.range(0.9, 1.7) * (front ? 1.3 : 1),
@@ -83,6 +84,14 @@ extension TreeField {
                                       radius: rng.range(0.0004, 0.0007),
                                       gain: rng.range(0.25, 1.0), front: front))
             }
+        }
+        for _ in 0..<Int(560 * detail * aspect / 1.6) {
+            let front = rng.chance(0.4)
+            downpour.append(Streak(lamp: 0, dx: rng.range(-0.2, aspect + 0.2),
+                                   phase: rng.unit(), speed: rng.range(0.9, 1.7) * (front ? 1.3 : 1),
+                                   length: rng.range(0.030, 0.065) * (front ? 1.5 : 1),
+                                   radius: rng.range(0.0003, 0.0005) * (front ? 1.25 : 1),
+                                   gain: rng.range(0.25, 1.0), front: front))
         }
         // mist hanging over the grass and drifting through the trunks further back
         for _ in 0..<8 {
@@ -148,7 +157,7 @@ extension TreeField {
         // same share of its foliage, so that nothing in front goes missing.
         let foliage = trees.reduce(0) { $0 + $1.leaves.count }
         let rest = trees.reduce(0) { $0 + $1.nodes.count + $1.litter.count + $1.apron.count }
-                 + streaks.count + falling.count + mist.count + windows.count + lamps.count * 4
+                 + streaks.count + downpour.count + falling.count + mist.count + windows.count + lamps.count * 4
         if foliage + rest > Self.maxSprites {
             let keep = Float(max(Self.maxSprites - rest, 0)) / Float(foliage)
             for t in trees.indices {

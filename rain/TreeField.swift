@@ -42,6 +42,10 @@ final class TreeField: SceneWorld {
     static let stemTaper: Float = 0.90, trunkTaper: Float = 0.78, limbTaper: Float = 0.70
     /// Share of a crown's foliage that is drawn behind its branches.
     private static let backShare: Float = 0.35
+    /// Heavy rain shows this many times the drops in the lamplight.
+    static let heavyRainDrops = 3
+    /// Brightness of rain lit only by the sky, relative to the haze at the horizon.
+    private static let downpourGain: Float = 8.0
 
     struct Node {
         var parent: Int             // -1 for the trunk
@@ -192,6 +196,7 @@ final class TreeField: SceneWorld {
     var glints: [Glint] = []
     var lamps: [Lamp] = []
     var streaks: [Streak] = []
+    var downpour: [Streak] = []     // heavy rain: drops all across the view, lit by the sky; dx is their x
     var mist: [Mist] = []
     var windows: [SIMD4<Float>] = []    // x, y, radius, brightness
     var lampLayer = 0                   // lamps are drawn before this tree
@@ -231,7 +236,7 @@ final class TreeField: SceneWorld {
     var treeParams: SIMD4<Float> { SIMD4(autumn ? 1 : 0, daylight, windDir, 0) }
     /// The clock is not in that corner among trees: it is a reflection low in the pane.
     var keepClockCornerClear = false
-    /// Shows all of the rain in the lamplight; half of it otherwise.
+    /// A downpour in the lamplight (see emitRain).
     var heavyRain = false
 
     init(seed: UInt64, settings: RainSettings, detail: Float) {
@@ -505,17 +510,35 @@ final class TreeField: SceneWorld {
     private func emitRain(front: Bool) {
         let top: Float = -0.24, span: Float = 0.58
         let slant = windDir * 0.14
-        for (i, s) in streaks.enumerated() where s.front == front && (heavyRain || i % 2 == 0) {
+        // A downpour: three times the drops, falling faster and drawn out longer, and
+        // enough of them catching the light to show further out from the lamp.
+        let every = heavyRain ? 1 : Self.heavyRainDrops
+        let speed: Float = heavyRain ? 1.3 : 1
+        let stretch: Float = heavyRain ? 1.5 : 1
+        let reach: Float = heavyRain ? 0.15 : 0.10
+        let gain: Float = heavyRain ? 0.75 : 0.50
+        for (i, s) in streaks.enumerated() where s.front == front && i % every == 0 {
             let lamp = lamps[s.lamp]
-            let fall = s.phase + time * s.speed / span
+            let fall = s.phase + time * s.speed * speed / span
             let along = fall - fall.rounded(.down)
             let dy = top + along * span
             let p = lamp.head + SIMD2(s.dx + slant * dy, dy)
-            let d = (p - lamp.head) / 0.10
+            let d = (p - lamp.head) / reach
             let f = min(1, along * 6) / pow(1 + simd_dot(d, d), 1.5)    // no popping in at the top
             guard f > 0.02 else { continue }
-            pushLight(p, p + SIMD2(slant, 1) * s.length, radius: s.radius,
-                      color: lamp.color * (lamp.power * f * s.gain * 0.50), parallax: front ? 1 : 0.1)
+            pushLight(p, p + SIMD2(slant, 1) * (s.length * stretch), radius: s.radius,
+                      color: lamp.color * (lamp.power * f * s.gain * gain), parallax: front ? 1 : 0.1)
+        }
+
+        // and in a downpour the rain shows everywhere, faintly, against what light the sky has left
+        guard heavyRain else { return }
+        let sky = hazeColor * Self.downpourGain
+        for s in downpour where s.front == front {
+            let fall = s.phase + time * s.speed * speed / 1.3
+            let y = -0.15 + (fall - fall.rounded(.down)) * 1.3
+            let p = SIMD2(s.dx + slant * y, y)
+            pushLight(p, p + SIMD2(slant, 1) * (s.length * stretch), radius: s.radius,
+                      color: sky * s.gain, parallax: front ? 1 : 0.3)
         }
     }
 

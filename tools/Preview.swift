@@ -6,7 +6,7 @@
 //
 //  Keys: 1 street · 2 trees, summer · 3 trees, autumn · 4 river · 5 Tokyo · 6 skyscrapers
 //        7 landing · 8 airport · R new random scene
-//        O options sheet · F full screen · ⌘Q quit
+//        H heavy rain · O options sheet · F full screen · ⌘Q quit
 //  The trees' settings, the same ones as the sliders in the options sheet; each key
 //  steps through a few levels:
 //        A daylight · W light from the window · L lamps · T number of trees
@@ -81,6 +81,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         add("Airport", #selector(showAirport), "8")
         scene.addItem(.separator())
         add("New random scene", #selector(newScene), "r")
+        add("Heavy rain on/off", #selector(toggleHeavyRain), "h")
         add("Options…", #selector(showOptions), "o")
         add("Full screen", #selector(toggleFullScreen), "f")
         scene.addItem(.separator())
@@ -124,6 +125,12 @@ final class PreviewController: NSObject, NSApplicationDelegate {
     /// A different scene; the lighting keys then keep it, so that levels can be compared.
     @objc private func newScene() {
         defaults?.set(Int.random(in: 1...Int(Int32.max)), forKey: "previewSeed")
+        defaults?.synchronize()
+        reload()
+    }
+
+    @objc private func toggleHeavyRain() {
+        defaults?.set(!(defaults?.bool(forKey: "HeavyRain") ?? false), forKey: "HeavyRain")
         defaults?.synchronize()
         reload()
     }
