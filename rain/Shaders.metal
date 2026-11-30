@@ -19,8 +19,8 @@ struct Uniforms {
     float4 f; // parallax: street offset (uv), bokeh offset (glass units)
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 g; // neon clock region: x, y, width, height (glass units)
-    float4 h; // neon clock brightness (flicker), enabled, padding around the digits, -
-    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Trees), shape-layer weights: sharp, soft, haze
+    float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, padding around the clock's digits
+    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Trees), shape-layer weights: sharp, soft, haze
     float4 n; // trees: autumn, daylight, wind direction, -
     float4 l0; // trees: first lamp, foot x, foot y, power | x of the light by the window
     float4 l1; // trees: second lamp | strength of the light by the window
@@ -156,7 +156,7 @@ float3 riverBackground(float2 g, float t, float4 P) {
 
 // Rain hitting the river: rings spreading on the water and tiny splashes.
 // Worked out on the water plane, so perspective flattens the rings by itself.
-float rainRings(float2 g, float aspect, float t, float hz) {
+float rainRings(float2 g, float aspect, float t, float hz, float heavy) {
     const float camH = 8.0, f = 0.9;
     float dy = max(g.y - hz, 0.006);
     float onWater = step(hz + 0.006, g.y) * (1.0 - step(0.925, g.y));
@@ -172,7 +172,7 @@ float rainRings(float2 g, float aspect, float t, float hz) {
         float2 fp = fract(w);
         float3 h = hash32(id + 7.0 * fl);
         float2 c = 0.25 + 0.5 * h.xy;
-        float period = 0.7 + 1.0 * h.z;
+        float period = (0.7 + 1.0 * h.z) * mix(1.0, 0.45, heavy);   // heavy rain: twice as many drops
         float phase = hash12(id * 1.7 + 3.0 + fl);
         float age = fract(t / period + phase) * period;   // seconds since the drop landed
         float d = length((fp - c) * cell);                 // metres from the impact
@@ -195,6 +195,53 @@ float3 tokyoBackground(float2 g, float4 P) {
     col += exp(-dvp * 2.2) * float3(0.09, 0.03, 0.12);
     float road = smoothstep(vy - 0.005, vy + 0.03, g.y);
     return col * (1.0 - road * 0.3) + road * float3(0.004, 0.004, 0.007);
+}
+
+// Skyscrapers: a cool night sky with a steel-grey city glow and slow clouds.
+// Below the horizon there is only the dark gap between buildings (the facades
+// themselves fill the view).
+float3 towersBackground(float2 g, float t, float4 P) {
+    float hz = P.y;
+    float y = g.y;
+    float up = saturate((hz - y) / hz);
+    float3 col = float3(0.005, 0.008, 0.020) * (0.6 + 0.4 * up)
+               + float3(0.030, 0.036, 0.052) * exp(-abs(y - hz) * 5.0)
+               + float3(0.020, 0.013, 0.008) * exp(-abs(y - hz) * 18.0);
+    float clouds = smoothstep(0.45, 0.75, fbm(float2(g.x * 1.6 + 3.0 + t * 0.004, y * 5.0 + 1.0), 4))
+                 * exp(-max(hz - y, 0.0) * 4.0) * step(y, hz);
+    col += clouds * float3(0.022, 0.025, 0.034);
+    float below = smoothstep(hz - 0.002, hz + 0.02, y);
+    return mix(col, float3(0.004, 0.005, 0.008) + float3(0.012, 0.014, 0.020) * exp(-(y - hz) * 12.0), below);
+}
+
+// Landing: low cloud lit from below by the city and the airfield, a dark, wet field.
+float3 landingBackground(float2 g, float t, float4 P) {
+    float hz = P.x;
+    float y = g.y;
+    float clouds = fbm(float2(g.x * 1.2 + 3.0 + P.y + t * 0.003, y * 3.5 + 2.0 + P.y * 0.37), 5);
+    float up = saturate((hz - y) / hz);
+    float3 col = float3(0.004, 0.005, 0.009) * (0.5 + 0.5 * up)
+               + float3(0.045, 0.032, 0.025) * exp(-max(hz - y, 0.0) * 4.0) * (0.5 + 0.8 * clouds) * step(y, hz);
+    float field = smoothstep(hz - 0.003, hz + 0.01, y);
+    float wet = 0.6 + 0.4 * fbm(float2(g.x * 6.0, y * 40.0), 3);
+    float3 ground = float3(0.003, 0.004, 0.005) + float3(0.016, 0.013, 0.012) * exp(-(y - hz) * 7.0) * wet;
+    return mix(col, ground, field);
+}
+
+// Airport: low cloud lit from below by the floodlit apron (sodium-warm, LED-cool or a mix),
+// the wet concrete catching the glow. P = (horizon, seed, warmth, -).
+float3 airportBackground(float2 g, float t, float4 P) {
+    float hz = P.x, seed = P.y, warm = P.z;
+    float y = g.y;
+    float clouds = fbm(float2(g.x * 1.1 + seed + t * 0.003, y * 3.2 + seed * 0.3), 5);
+    float3 glow = mix(float3(0.034, 0.034, 0.040), float3(0.060, 0.034, 0.018), warm);
+    float up = saturate((hz - y) / hz);
+    float3 sky = float3(0.003, 0.004, 0.008) * (0.4 + 0.6 * up)
+               + glow * exp(-max(hz - y, 0.0) * 3.5) * (0.45 + 0.9 * clouds);
+    float field = smoothstep(hz - 0.002, hz + 0.006, y);
+    float wet = 0.55 + 0.45 * fbm(float2(g.x * 5.0 + 3.0, y * 30.0), 3);
+    float3 ground = float3(0.004, 0.004, 0.005) + glow * 0.35 * exp(-(y - hz) * 6.0) * (0.7 + 0.3 * wet);
+    return mix(sky, ground, field);
 }
 
 // Grass: a few rows of blades are tested per pixel, nearer rows drawn over farther
@@ -355,12 +402,18 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         col = riverBackground(g, t, U.e);
     } else if (kind < 2.5) {
         col = tokyoBackground(g, U.e);
+    } else if (kind < 3.5) {
+        col = towersBackground(g, t, U.e);
+    } else if (kind < 4.5) {
+        col = landingBackground(g, t, U.e);
+    } else if (kind < 5.5) {
+        col = airportBackground(g, t, U.e);
     } else {
         col = proceduralPark(g, U);
     }
 
     // neon tubes, panels and reflection streaks, out of focus at three radii
-    if (kind > 0.5 && kind < 2.5) {
+    if (kind > 0.5 && kind < 5.5) {
         float3 soft = shapesSoft.sample(s, in.uv).rgb;
         float3 layer = shapesSharp.sample(s, in.uv).rgb * U.m.y + soft * U.m.z
                      + shapesHaze.sample(s, in.uv).rgb * U.m.w;
@@ -369,13 +422,22 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
             float water = smoothstep(hz, hz + 0.01, g.y);
             // the rain-stirred surface breaks the reflections up
             layer *= mix(1.0, 0.65 + 0.7 * vnoise(float2(g.x * 180.0, g.y * 900.0 + t * 2.0)), water);
-            col += rainRings(g, aspect, t, hz) * (soft * 2.4 + 0.004);
+            col += rainRings(g, aspect, t, hz, U.h.z) * (soft * 2.4 + 0.004);
+        }
+        if (kind > 2.5 && kind < 3.5) {
+            // building silhouettes (alpha of the facade layer) hide the sky and the city behind them
+            float cover = saturate(shapesSharp.sample(s, in.uv).a);
+            col = mix(col, float3(0.002, 0.003, 0.005), cover);
+        }
+        if (kind > 4.5) {
+            // the airframes (alpha of the opaque shapes) hide what is behind them
+            col *= 1.0 - saturate(shapesSharp.sample(s, in.uv).a);
         }
         col += layer;
     }
     // the sign hangs just behind the glass: it drifts with the bokeh layer.
     // (Among trees the clock is a reflection in the pane instead: paneReflection.)
-    if (kind < 2.5) {
+    if (kind < 5.5) {
         float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
         col += neonClock(gs, U, clock0, clock1, clock2, clock3, s);
     }
@@ -617,10 +679,55 @@ vertex ShapeVOut shapeVertex(uint vid [[vertex_id]],
     return o;
 }
 
+float3 crownColor(float i) {   // must match TowersWorld.crownColors
+    if (i < 1.5) return float3(1.0, 0.85, 0.55);
+    if (i < 2.5) return float3(0.6, 0.8, 1.0);
+    if (i < 3.5) return float3(1.0, 1.0, 1.0);
+    if (i < 4.5) return float3(0.3, 0.6, 1.0);
+    return float3(1.0, 0.3, 0.5);
+}
+
+// A skyscraper facade: a grid of windows, some lit (warm homes, cool offices,
+// whole lit office floors), switching on and off over minutes; a lit crown on top.
+// color = (seed, share of lit windows, share of lit office floors, brightness),
+// info  = (3 + haze/2, columns, floors, crown colour index or 0).
+float4 facadeColor(ShapeVOut in, float t) {
+    float haze = (in.info.x - 3.0) * 2.0;
+    float cols = in.info.y, floors = in.info.z, crown = in.info.w;
+    float seed = in.color.x, pLit = in.color.y, office = in.color.z, bright = in.color.w;
+    float2 c = float2(in.uv.x * cols, (1.0 - in.uv.y) * floors);
+    float2 i = floor(c), fr = fract(c);
+    float win = smoothstep(0.12, 0.2, fr.x) * (1.0 - smoothstep(0.8, 0.88, fr.x))
+              * smoothstep(0.18, 0.28, fr.y) * (1.0 - smoothstep(0.75, 0.85, fr.y));
+    bool litFloor = hash12(float2(i.y * 1.7 + seed, seed * 3.1)) < office;
+    float period = 60.0 + 180.0 * hash12(i + seed * 0.37);              // each window has its own evening
+    float epoch = floor((t + period * hash12(i * 1.9 + seed)) / period);
+    float hw = hash12(float2(i.x * 3.1 + seed * 7.0 + epoch * 13.7, i.y * 1.3 + seed));
+    float lit = litFloor ? step(hw, 0.92) : step(hw, pLit);
+    float tint = hash12(float2(i.x + seed * 2.0, i.y * 2.3));
+    float3 col = (litFloor || tint < 0.35) ? float3(0.80, 0.90, 1.0)
+               : (tint > 0.93 ? float3(0.75, 1.0, 0.85) : float3(1.0, 0.76, 0.48));
+    float level = 0.55 + 0.45 * hash12(float2(i.x * 0.7 + 3.0, i.y * 0.9 + seed * 5.0));
+    float3 e = win * lit * level * col * bright;
+    if (crown > 0.5 && c.y > floors - 3.2) e += crownColor(crown) * bright * 0.9;
+    // dark glass catching a trace of the city glow, and a little distance haze
+    e += float3(0.010, 0.011, 0.016) * (1.0 - in.uv.y) * 0.25 * (1.0 - haze)
+       + float3(0.016, 0.018, 0.026) * haze * 0.35;
+    return float4(e, 1.0);
+}
+
 fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[buffer(0)]]) {
     float kind = in.info.x;
     float pattern = in.info.z;
     float t = U.a.y;
+    if (kind > 2.5 && kind < 3.5) return facadeColor(in, t);
+    if (kind > 4.5) return float4(in.color.rgb * in.color.a, 1.0);   // solid: an airframe, opaque
+    // in the Airport scene everything else glows on top of the airframes without hiding the scene
+    float coverage = U.m.x > 4.5 ? 0.0 : 1.0;
+    if (kind > 3.5) {                          // soft glare: landing lights in the rain
+        float2 d = (in.uv - 0.5) * 2.0;
+        return float4(in.color.rgb * in.color.a * exp(-dot(d, d) * 3.0), coverage);
+    }
     float m = 1.0;
     if (kind > 0.5 && kind < 1.5) {
         float2 pa = in.g - in.p0, ba = in.p1 - in.p0;
@@ -644,7 +751,7 @@ fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[
         float corner = smoothstep(aspect - 0.75, aspect - 0.45, in.g.x) * (1.0 - smoothstep(0.26, 0.42, in.g.y));
         m *= 1.0 - 0.75 * corner;
     }
-    return float4(in.color.rgb * in.color.a * m, 1.0);
+    return float4(in.color.rgb * in.color.a * m, coverage);
 }
 
 // ───────────────────────── 3. water height field ─────────────────────────
@@ -732,28 +839,39 @@ fragment float4 fogFragment(FSOut in [[stage_in]],
 
 // Falling rain between the window and the river: thin streaks, only visible
 // where there is light behind them.
-float rainCurtain(float2 g, float t) {
+float rainCurtain(float2 g, float t, float heavy) {
     // Each streak is a drop smeared by the exposure: ~2–3 % of the screen height,
     // falling at roughly half a screen per second. The far layer is slower,
     // shorter and fainter, which gives the curtain some depth.
+    // Heavy rain: far more streaks, a little faster.
+    // Every column gets its own independent rhythm, speed and phase, and every
+    // single drop its own offset, length and chance to be missing — so streaks
+    // never line up into horizontal rows.
     const float speeds[2]  = { 0.55, 0.36 };     // screen heights per second
     const float lengths[2] = { 0.028, 0.017 };   // screen heights
     const float columns[2] = { 300.0, 460.0 };   // streak columns across the screen height
     const float gains[2]   = { 1.0, 0.55 };
+    float threshold = mix(0.72, 0.12, heavy);    // share of columns that carry rain: ~28 % light, ~88 % heavy
     float total = 0.0;
     for (int L = 0; L < 2; L++) {
         float fl = float(L);
-        float2 p = float2(g.x + g.y * 0.05, g.y);
+        float2 p = float2(g.x + g.y * mix(0.05, 0.08, heavy), g.y);
         float column = floor(p.x * columns[L]);
         float lx = fract(p.x * columns[L]) - 0.5;
-        float h = hash12(float2(column, 11.0 + fl));
-        float rep = 2.5 + 2.0 * h;                       // drops per screen height in this column
-        float speed = speeds[L] * (0.85 + 0.3 * h);
-        float v = fract((p.y - t * speed) * rep + h * 7.0);
-        float len = lengths[L] * rep * (0.8 + 0.4 * h);  // streak length as a fraction of the cycle
+        float3 ch = hash32(float2(column, 11.0 + fl * 3.0));       // presence, rhythm, speed
+        float phase = hash12(float2(column * 1.37 + 5.3, 7.1 + fl));
+        float rep = (2.5 + 2.0 * ch.y) * mix(1.0, 1.6, heavy);    // drops per screen height
+        float speed = speeds[L] * (0.8 + 0.4 * ch.z) * mix(1.0, 1.15, heavy);
+        float w = (p.y - t * speed) * rep + phase * 17.0;
+        float k = floor(w);                                        // which drop of this column
+        float3 dh = hash32(float2(column * 0.731 + k * 1.913, 3.7 + fl));
+        float start = dh.x * 0.55;                                 // drop's own place in its cycle
+        float len = lengths[L] * rep * (0.7 + 0.6 * dh.y);         // and its own length
+        float v = fract(w) - start;
         float streak = smoothstep(0.0, len * 0.3, v) * (1.0 - smoothstep(len * 0.55, len, v));
+        float present = step(mix(0.3, 0.12, heavy), dh.z);         // some drops are simply missing
         float line = 1.0 - smoothstep(0.08, 0.35, abs(lx));
-        total += streak * line * step(0.5, h) * (0.4 + 0.6 * h) * gains[L];
+        total += streak * present * line * step(threshold, ch.x) * (0.4 + 0.6 * ch.x) * gains[L];
     }
     return total;
 }
@@ -809,8 +927,8 @@ float3 softClock(float2 q, float3 tube, constant Uniforms& U,
 // polish of the table top. It shows best against the dark and where the glass is clear.
 float3 paneReflection(float2 uv, float aspect, float fog, float3 behind, constant Uniforms& U,
                       texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s) {
-    if (U.m.x < 2.5 || U.h.y < 0.5) return float3(0.0);
-    const float padding = U.h.z;
+    if (U.m.x < 5.5 || U.h.y < 0.5) return float3(0.0);
+    const float padding = U.h.w;
     const float table = 0.875;                        // where the table top meets the clock
     float2 gs = float2(uv.x * aspect, uv.y);
     // NeonClock lays the digits out in the top-right corner; bring them down to the table
@@ -881,8 +999,13 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
 
     float3 blurCol = blurT.sample(s, uv).rgb;
     float lum = dot(blurCol, float3(0.2126, 0.7152, 0.0722));
-    if (U.m.x > 0.5 && U.m.x < 1.5) {
-        clearCol += rainCurtain(float2(uv.x * aspect, uv.y), t) * blurCol * 1.8;
+    // rain falling outside, between the window and the lights (every scene)
+    // Streaks are lit by what is behind them; bright neon is compressed so the
+    // light rain stays light in front of Tokyo's signs too.
+    float3 rainLight = blurCol / (1.0 + lum * 1.5);
+    // (the trees have rain of their own, falling through the lamplight: TreeField)
+    if (U.m.x < 5.5) {
+        clearCol += rainCurtain(float2(uv.x * aspect, uv.y), t, U.h.z) * rainLight * mix(1.1, 2.6, U.h.z);
     }
     float3 fogCol = blurCol * 0.8 + lum * 0.12 + float3(0.008, 0.010, 0.013); // milky scatter
     float3 glass = mix(clearCol, fogCol, fog);

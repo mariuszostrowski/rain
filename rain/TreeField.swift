@@ -231,6 +231,8 @@ final class TreeField: SceneWorld {
     var treeParams: SIMD4<Float> { SIMD4(autumn ? 1 : 0, daylight, windDir, 0) }
     /// The clock is not in that corner among trees: it is a reflection low in the pane.
     var keepClockCornerClear = false
+    /// Shows all of the rain in the lamplight; half of it otherwise.
+    var heavyRain = false
 
     init(seed: UInt64, settings: RainSettings, detail: Float) {
         self.rng = RandomGenerator(seed: seed)
@@ -503,7 +505,7 @@ final class TreeField: SceneWorld {
     private func emitRain(front: Bool) {
         let top: Float = -0.24, span: Float = 0.58
         let slant = windDir * 0.14
-        for s in streaks where s.front == front {
+        for (i, s) in streaks.enumerated() where s.front == front && (heavyRain || i % 2 == 0) {
             let lamp = lamps[s.lamp]
             let fall = s.phase + time * s.speed / span
             let along = fall - fall.rounded(.down)

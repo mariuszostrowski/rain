@@ -17,18 +17,23 @@ final class RainView: ScreenSaverView {
     private static let instances = NSHashTable<RainView>.weakObjects()
 
     /// One activation spans every display: all screens started within a few seconds
-    /// share the seed, so they show the same randomly built scene.
+    /// of the first one share the seed, so they show the same randomly built scene.
+    /// The window is fixed from the first screen's start — it must not slide, or a
+    /// long-lived host process would keep handing out the same seed forever.
     private static var sharedSeed: UInt64 = 0
-    private static var sharedSeedTime: CFTimeInterval = -1_000
+    private static var sharedSeedStart: CFTimeInterval = -1_000
 
     private static func activationSeed() -> UInt64 {
         let now = CACurrentMediaTime()
-        if now - sharedSeedTime > 4 {
-            sharedSeed = UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1
+        if now - sharedSeedStart > 3 {
+            sharedSeed = UInt64.random(in: 1...UInt64.max)
+            sharedSeedStart = now
         }
-        sharedSeedTime = now
         return sharedSeed
     }
+
+    /// This run's seed, taken once when the run starts.
+    private var runSeed: UInt64?
 
     /// The display this view is on (nil while it is not in a window yet).
     private var displayID: UInt32? {
@@ -135,6 +140,7 @@ final class RainView: ScreenSaverView {
         }
         halted = false
         lastTimestamp = 0
+        runSeed = isPreview ? UInt64.random(in: 1...UInt64.max) : Self.activationSeed()
         ensureRenderer()
     }
 
@@ -164,14 +170,16 @@ final class RainView: ScreenSaverView {
                                 isPreview: isPreview,
                                 scene: stored.scene,
                                 settings: stored.settings,
-                                worldSeed: isPreview ? nil : Self.activationSeed())
+                                worldSeed: runSeed ?? UInt64.random(in: 1...UInt64.max))
         renderer?.clockEnabled = RainOptions.showClock
+        renderer?.heavyRain = RainOptions.heavyRain
     }
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
     private func shutDown() {
         halted = true
         renderer = nil
+        runSeed = nil
     }
 
     @objc private func screenSaverWillStop(_ note: Notification) {
@@ -195,6 +203,7 @@ final class RainView: ScreenSaverView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self, let renderer = self.renderer else { return }
             renderer.clockEnabled = RainOptions.showClock
+            renderer.heavyRain = RainOptions.heavyRain
             guard self.shown != Self.storedScene() else { return }      // also true of the process that said so
             self.renderer = nil         // rebuilt from the stored settings on the next frame
             self.lastTimestamp = 0
@@ -213,11 +222,15 @@ final class RainView: ScreenSaverView {
 
     override var hasConfigureSheet: Bool { true }
 
+    /// A fresh sheet for every request. Reusing one window is fragile: if System Settings
+    /// lost track of the previous one (closed without Done, a preview in between, a
+    /// restarted host), handing the same window back silently shows nothing. The old one
+    /// is dismissed first and the new one kept alive here until the next request.
     override var configureSheet: NSWindow? {
         if #available(macOS 27, *) { return freshConfigureSheet() }
-        let sheet = Self.optionsSheet ?? RainOptionsSheet()
+        Self.optionsSheet?.dismiss()
+        let sheet = RainOptionsSheet()
         Self.optionsSheet = sheet
-        sheet.refresh()
         connect(sheet)
         return sheet.window
     }
@@ -226,6 +239,10 @@ final class RainView: ScreenSaverView {
         // every live view (the thumbnail in System Settings included) reacts immediately
         sheet.onClockChange = { on in
             for view in RainView.instances.allObjects { view.renderer?.clockEnabled = on }
+            Self.announceOptionsChange()
+        }
+        sheet.onHeavyRainChange = { on in
+            for view in RainView.instances.allObjects { view.renderer?.heavyRain = on }
             Self.announceOptionsChange()
         }
         sheet.onSceneChange = { _ in
@@ -245,8 +262,8 @@ final class RainView: ScreenSaverView {
     private static var sheetView: ObjectIdentifier?
     private static var ownOptions: RainOptionsSheet?
 
-    /// On macOS 27, System Settings shows a sheet only if its window is new, and runs it
-    /// properly only the first time it asks a view for one. On later clicks of
+    /// On macOS 27, System Settings runs a sheet properly only the first time it asks a
+    /// view for one, dismissing the previous sheet first or not. On later clicks of
     /// Options it still asks, and reports nothing wrong, but the sheet never reaches the
     /// screen, unless this process has just put a window of its own in front. So every
     /// request gets a new sheet, and every one after the first is primed with an
@@ -288,7 +305,7 @@ final class RainView: ScreenSaverView {
             Self.primer = primer
         }
 
-        let sheet = RainOptionsSheet(reusable: false)
+        let sheet = RainOptionsSheet(oneShot: true)
         connect(sheet)
         Self.optionsSheet = sheet
 
@@ -332,7 +349,7 @@ final class RainView: ScreenSaverView {
             open.window.orderFrontRegardless()
             return
         }
-        let sheet = RainOptionsSheet(reusable: false)
+        let sheet = RainOptionsSheet(oneShot: true)
         connect(sheet)
         Self.ownOptions = sheet
         let window = sheet.window

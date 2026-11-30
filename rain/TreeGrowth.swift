@@ -75,7 +75,7 @@ extension TreeField {
                               color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2) * settings.lamps))
         }
         for i in lamps.indices where lamps[i].power > 0 {
-            for _ in 0..<Int(260 * detail) {
+            for _ in 0..<Int(520 * detail) {     // every other one is kept for heavy rain
                 let front = rng.chance(0.35)
                 streaks.append(Streak(lamp: i, dx: rng.range(-0.30, 0.30),
                                       phase: rng.unit(), speed: rng.range(0.9, 1.7) * (front ? 1.3 : 1),

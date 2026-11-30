@@ -15,11 +15,12 @@ import ScreenSaver
 enum RainOptions {
     private static let showClockKey = "ShowClock"
     private static let sceneKey = "Scene"
+    private static let heavyRainKey = "HeavyRain"
 
     private static var defaults: ScreenSaverDefaults? {
         let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
         let d = ScreenSaverDefaults(forModuleWithName: id)
-        d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue])
+        d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false])
         return d
     }
 
@@ -28,6 +29,15 @@ enum RainOptions {
         set {
             guard let d = defaults else { return }
             d.set(newValue, forKey: showClockKey)
+            d.synchronize()
+        }
+    }
+
+    static var heavyRain: Bool {
+        get { defaults?.bool(forKey: heavyRainKey) ?? false }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: heavyRainKey)
             d.synchronize()
         }
     }
@@ -45,62 +55,149 @@ enum RainOptions {
 // MARK: - Localisation
 
 enum RainStrings {
-    /// [language: (show clock, done, scene)] — every language macOS can be set to.
-    private static let table: [String: (String, String, String)] = [
-        "en": ("Show clock", "Done", "Scene"),
-        "ar": ("إظهار الساعة", "تم", "المشهد"),
-        "bg": ("Показвай часовник", "Готово", "Сцена"),
-        "bn": ("ঘড়ি দেখান", "সম্পন্ন", "দৃশ্য"),
-        "ca": ("Mostra el rellotge", "Fet", "Escena"),
-        "cs": ("Zobrazovat hodiny", "Hotovo", "Scéna"),
-        "da": ("Vis ur", "Færdig", "Scene"),
-        "de": ("Uhr anzeigen", "Fertig", "Szene"),
-        "el": ("Εμφάνιση ρολογιού", "Τέλος", "Σκηνή"),
-        "es": ("Mostrar reloj", "OK", "Escena"),
-        "et": ("Kuva kell", "Valmis", "Stseen"),
-        "fi": ("Näytä kello", "Valmis", "Näkymä"),
-        "fr": ("Afficher l’horloge", "OK", "Scène"),
-        "gu": ("ઘડિયાળ બતાવો", "થઈ ગયું", "દૃશ્ય"),
-        "he": ("הצגת שעון", "סיום", "סצנה"),
-        "hi": ("घड़ी दिखाएँ", "पूर्ण", "दृश्य"),
-        "hr": ("Prikaži sat", "Gotovo", "Scena"),
-        "hu": ("Óra megjelenítése", "Kész", "Jelenet"),
-        "id": ("Tampilkan jam", "Selesai", "Adegan"),
-        "it": ("Mostra orologio", "Fine", "Scena"),
-        "ja": ("時計を表示", "完了", "シーン"),
-        "kk": ("Сағатты көрсету", "Дайын", "Көрініс"),
-        "kn": ("ಗಡಿಯಾರ ತೋರಿಸಿ", "ಮುಗಿದಿದೆ", "ದೃಶ್ಯ"),
-        "ko": ("시계 표시", "완료", "장면"),
-        "lt": ("Rodyti laikrodį", "Atlikta", "Scena"),
-        "lv": ("Rādīt pulksteni", "Gatavs", "Aina"),
-        "ml": ("ക്ലോക്ക് കാണിക്കുക", "പൂർത്തിയായി", "ദൃശ്യം"),
-        "mr": ("घड्याळ दाखवा", "पूर्ण झाले", "दृश्य"),
-        "ms": ("Tunjukkan jam", "Selesai", "Adegan"),
-        "nb": ("Vis klokke", "Ferdig", "Scene"),
-        "nl": ("Toon klok", "Gereed", "Scène"),
-        "or": ("ଘଣ୍ଟା ଦେଖାନ୍ତୁ", "ହୋଇଗଲା", "ଦୃଶ୍ୟ"),
-        "pa": ("ਘੜੀ ਦਿਖਾਓ", "ਹੋ ਗਿਆ", "ਦ੍ਰਿਸ਼"),
-        "pl": ("Wyświetlaj zegar", "Gotowe", "Scena"),
-        "pt": ("Mostrar relógio", "OK", "Cena"),
-        "ro": ("Afișează ceasul", "Gata", "Scenă"),
-        "ru": ("Показывать часы", "Готово", "Сцена"),
-        "sk": ("Zobrazovať hodiny", "Hotovo", "Scéna"),
-        "sl": ("Prikaži uro", "Končano", "Prizor"),
-        "sr": ("Прикажи сат", "Готово", "Сцена"),
-        "sv": ("Visa klocka", "Klar", "Scen"),
-        "ta": ("கடிகாரத்தைக் காட்டு", "முடிந்தது", "காட்சி"),
-        "te": ("గడియారం చూపించు", "పూర్తయింది", "దృశ్యం"),
-        "th": ("แสดงนาฬิกา", "เสร็จสิ้น", "ฉาก"),
-        "tr": ("Saati göster", "Bitti", "Sahne"),
-        "uk": ("Показувати годинник", "Готово", "Сцена"),
-        "ur": ("گھڑی دکھائیں", "ہو گیا", "منظر"),
-        "vi": ("Hiển thị đồng hồ", "Xong", "Cảnh"),
-        "zh-Hans": ("显示时钟", "完成", "场景"),
-        "zh-Hant": ("顯示時鐘", "完成", "場景"),
+    /// [language: (show clock, done, scene, heavy rain)] — every language macOS can be set to.
+    private static let table: [String: (String, String, String, String)] = [
+        "en": ("Show clock", "Done", "Scene", "Heavy rain"),
+        "ar": ("إظهار الساعة", "تم", "المشهد", "مطر غزير"),
+        "bg": ("Показвай часовник", "Готово", "Сцена", "Силен дъжд"),
+        "bn": ("ঘড়ি দেখান", "সম্পন্ন", "দৃশ্য", "ভারী বৃষ্টি"),
+        "ca": ("Mostra el rellotge", "Fet", "Escena", "Pluja intensa"),
+        "cs": ("Zobrazovat hodiny", "Hotovo", "Scéna", "Silný déšť"),
+        "da": ("Vis ur", "Færdig", "Scene", "Kraftig regn"),
+        "de": ("Uhr anzeigen", "Fertig", "Szene", "Starker Regen"),
+        "el": ("Εμφάνιση ρολογιού", "Τέλος", "Σκηνή", "Έντονη βροχή"),
+        "es": ("Mostrar reloj", "OK", "Escena", "Lluvia intensa"),
+        "et": ("Kuva kell", "Valmis", "Stseen", "Tugev vihm"),
+        "fi": ("Näytä kello", "Valmis", "Näkymä", "Rankkasade"),
+        "fr": ("Afficher l’horloge", "OK", "Scène", "Pluie intense"),
+        "gu": ("ઘડિયાળ બતાવો", "થઈ ગયું", "દૃશ્ય", "ભારે વરસાદ"),
+        "he": ("הצגת שעון", "סיום", "סצנה", "גשם כבד"),
+        "hi": ("घड़ी दिखाएँ", "पूर्ण", "दृश्य", "तेज़ बारिश"),
+        "hr": ("Prikaži sat", "Gotovo", "Scena", "Jaka kiša"),
+        "hu": ("Óra megjelenítése", "Kész", "Jelenet", "Erős eső"),
+        "id": ("Tampilkan jam", "Selesai", "Adegan", "Hujan lebat"),
+        "it": ("Mostra orologio", "Fine", "Scena", "Pioggia intensa"),
+        "ja": ("時計を表示", "完了", "シーン", "強い雨"),
+        "kk": ("Сағатты көрсету", "Дайын", "Көрініс", "Нөсер жаңбыр"),
+        "kn": ("ಗಡಿಯಾರ ತೋರಿಸಿ", "ಮುಗಿದಿದೆ", "ದೃಶ್ಯ", "ಭಾರೀ ಮಳೆ"),
+        "ko": ("시계 표시", "완료", "장면", "강한 비"),
+        "lt": ("Rodyti laikrodį", "Atlikta", "Scena", "Smarkus lietus"),
+        "lv": ("Rādīt pulksteni", "Gatavs", "Aina", "Stiprs lietus"),
+        "ml": ("ക്ലോക്ക് കാണിക്കുക", "പൂർത്തിയായി", "ദൃശ്യം", "കനത്ത മഴ"),
+        "mr": ("घड्याळ दाखवा", "पूर्ण झाले", "दृश्य", "मुसळधार पाऊस"),
+        "ms": ("Tunjukkan jam", "Selesai", "Adegan", "Hujan lebat"),
+        "nb": ("Vis klokke", "Ferdig", "Scene", "Kraftig regn"),
+        "nl": ("Toon klok", "Gereed", "Scène", "Hevige regen"),
+        "or": ("ଘଣ୍ଟା ଦେଖାନ୍ତୁ", "ହୋଇଗଲା", "ଦୃଶ୍ୟ", "ପ୍ରବଳ ବର୍ଷା"),
+        "pa": ("ਘੜੀ ਦਿਖਾਓ", "ਹੋ ਗਿਆ", "ਦ੍ਰਿਸ਼", "ਭਾਰੀ ਮੀਂਹ"),
+        "pl": ("Wyświetlaj zegar", "Gotowe", "Scena", "Intensywny deszcz"),
+        "pt": ("Mostrar relógio", "OK", "Cena", "Chuva intensa"),
+        "ro": ("Afișează ceasul", "Gata", "Scenă", "Ploaie torențială"),
+        "ru": ("Показывать часы", "Готово", "Сцена", "Сильный дождь"),
+        "sk": ("Zobrazovať hodiny", "Hotovo", "Scéna", "Silný dážď"),
+        "sl": ("Prikaži uro", "Končano", "Prizor", "Močan dež"),
+        "sr": ("Прикажи сат", "Готово", "Сцена", "Јака киша"),
+        "sv": ("Visa klocka", "Klar", "Scen", "Kraftigt regn"),
+        "ta": ("கடிகாரத்தைக் காட்டு", "முடிந்தது", "காட்சி", "கனமழை"),
+        "te": ("గడియారం చూపించు", "పూర్తయింది", "దృశ్యం", "భారీ వర్షం"),
+        "th": ("แสดงนาฬิกา", "เสร็จสิ้น", "ฉาก", "ฝนตกหนัก"),
+        "tr": ("Saati göster", "Bitti", "Sahne", "Şiddetli yağmur"),
+        "uk": ("Показувати годинник", "Готово", "Сцена", "Сильний дощ"),
+        "ur": ("گھڑی دکھائیں", "ہو گیا", "منظر", "تیز بارش"),
+        "vi": ("Hiển thị đồng hồ", "Xong", "Cảnh", "Mưa lớn"),
+        "zh-Hans": ("显示时钟", "完成", "场景", "大雨"),
+        "zh-Hant": ("顯示時鐘", "完成", "場景", "大雨"),
     ]
 
+    private static var entry: (String, String, String, String) {
+        for id in Locale.preferredLanguages {
+            let locale = Locale(identifier: id)
+            let language = locale.language.languageCode?.identifier ?? id
+            if language == "zh" {
+                let script = locale.language.script?.identifier
+                let region = locale.region?.identifier
+                let traditional = script == "Hant" || (script == nil && ["TW", "HK", "MO"].contains(region ?? ""))
+                return table[traditional ? "zh-Hant" : "zh-Hans"]!
+            }
+            if language == "no" || language == "nn" { return table["nb"]! }
+            if let e = table[language] { return e }
+        }
+        return table["en"]!
+    }
+
+    /// [language: (Street, River, Skyscrapers, Landing, Airport)] — "Tokyo" stays the same everywhere.
+    private static let sceneNames: [String: (String, String, String, String, String)] = [
+        "ar": ("الشارع", "النهر", "ناطحات السحاب", "الهبوط", "المطار"),
+        "bg": ("Улица", "Река", "Небостъргачи", "Кацане", "Летище"),
+        "bn": ("রাস্তা", "নদী", "গগনচুম্বী", "অবতরণ", "বিমানবন্দর"),
+        "ca": ("Carrer", "Riu", "Gratacels", "Aterratge", "Aeroport"),
+        "cs": ("Ulice", "Řeka", "Mrakodrapy", "Přistání", "Letiště"),
+        "da": ("Gade", "Flod", "Skyskrabere", "Landing", "Lufthavn"),
+        "de": ("Straße", "Fluss", "Wolkenkratzer", "Landung", "Flughafen"),
+        "el": ("Δρόμος", "Ποτάμι", "Ουρανοξύστες", "Προσγείωση", "Αεροδρόμιο"),
+        "en": ("Street", "River", "Skyscrapers", "Landing", "Airport"),
+        "es": ("Calle", "Río", "Rascacielos", "Aterrizaje", "Aeropuerto"),
+        "et": ("Tänav", "Jõgi", "Pilvelõhkujad", "Maandumine", "Lennujaam"),
+        "fi": ("Katu", "Joki", "Pilvenpiirtäjät", "Laskeutuminen", "Lentokenttä"),
+        "fr": ("Rue", "Rivière", "Gratte-ciel", "Atterrissage", "Aéroport"),
+        "gu": ("શેરી", "નદી", "ગગનચુંબી ઇમારતો", "ઉતરાણ", "હવાઈ મથક"),
+        "he": ("רחוב", "נהר", "גורדי שחקים", "נחיתה", "שדה תעופה"),
+        "hi": ("सड़क", "नदी", "गगनचुंबी इमारतें", "लैंडिंग", "हवाई अड्डा"),
+        "hr": ("Ulica", "Rijeka", "Neboderi", "Slijetanje", "Zračna luka"),
+        "hu": ("Utca", "Folyó", "Felhőkarcolók", "Leszállás", "Repülőtér"),
+        "id": ("Jalan", "Sungai", "Gedung pencakar langit", "Pendaratan", "Bandara"),
+        "it": ("Strada", "Fiume", "Grattacieli", "Atterraggio", "Aeroporto"),
+        "ja": ("通り", "川", "高層ビル", "着陸", "空港"),
+        "kk": ("Көше", "Өзен", "Зәулім ғимараттар", "Қону", "Әуежай"),
+        "kn": ("ರಸ್ತೆ", "ನದಿ", "ಗಗನಚುಂಬಿ ಕಟ್ಟಡಗಳು", "ಇಳಿಯುವಿಕೆ", "ವಿಮಾನ ನಿಲ್ದಾಣ"),
+        "ko": ("거리", "강", "고층 빌딩", "착륙", "공항"),
+        "lt": ("Gatvė", "Upė", "Dangoraižiai", "Nusileidimas", "Oro uostas"),
+        "lv": ("Iela", "Upe", "Debesskrāpji", "Nolaišanās", "Lidosta"),
+        "ml": ("തെരുവ്", "നദി", "അംബരചുംബികൾ", "ലാൻഡിംഗ്", "വിമാനത്താവളം"),
+        "mr": ("रस्ता", "नदी", "गगनचुंबी इमारती", "लँडिंग", "विमानतळ"),
+        "ms": ("Jalan", "Sungai", "Pencakar langit", "Pendaratan", "Lapangan terbang"),
+        "nb": ("Gate", "Elv", "Skyskrapere", "Landing", "Flyplass"),
+        "nl": ("Straat", "Rivier", "Wolkenkrabbers", "Landing", "Luchthaven"),
+        "or": ("ରାସ୍ତା", "ନଦୀ", "ଗଗନଚୁମ୍ବୀ ଅଟ୍ଟାଳିକା", "ଅବତରଣ", "ବିମାନବନ୍ଦର"),
+        "pa": ("ਗਲੀ", "ਨਦੀ", "ਗਗਨਚੁੰਬੀ ਇਮਾਰਤਾਂ", "ਲੈਂਡਿੰਗ", "ਹਵਾਈ ਅੱਡਾ"),
+        "pl": ("Ulica", "Rzeka", "Wieżowce", "Lądowanie", "Lotnisko"),
+        "pt": ("Rua", "Rio", "Arranha-céus", "Pouso", "Aeroporto"),
+        "ro": ("Stradă", "Râu", "Zgârie-nori", "Aterizare", "Aeroport"),
+        "ru": ("Улица", "Река", "Небоскрёбы", "Посадка", "Аэропорт"),
+        "sk": ("Ulica", "Rieka", "Mrakodrapy", "Pristátie", "Letisko"),
+        "sl": ("Ulica", "Reka", "Nebotičniki", "Pristanek", "Letališče"),
+        "sr": ("Улица", "Река", "Небодери", "Слетање", "Аеродром"),
+        "sv": ("Gata", "Flod", "Skyskrapor", "Landning", "Flygplats"),
+        "ta": ("தெரு", "நதி", "வானளாவிகள்", "தரையிறக்கம்", "விமான நிலையம்"),
+        "te": ("వీధి", "నది", "ఆకాశహర్మ్యాలు", "ల్యాండింగ్", "విమానాశ్రయం"),
+        "th": ("ถนน", "แม่น้ำ", "ตึกระฟ้า", "การลงจอด", "สนามบิน"),
+        "tr": ("Sokak", "Nehir", "Gökdelenler", "İniş", "Havalimanı"),
+        "uk": ("Вулиця", "Річка", "Хмарочоси", "Посадка", "Аеропорт"),
+        "ur": ("گلی", "دریا", "فلک بوس عمارتیں", "لینڈنگ", "ہوائی اڈہ"),
+        "vi": ("Đường phố", "Dòng sông", "Nhà chọc trời", "Hạ cánh", "Sân bay"),
+        "zh-Hans": ("街道", "河流", "摩天大楼", "着陆", "机场"),
+        "zh-Hant": ("街道", "河流", "摩天大樓", "降落", "機場"),
+    ]
+
+    /// The best match for the user's languages (Chinese script by region, Norwegian → Bokmål).
+    private static func lookup<T>(_ t: [String: T]) -> T {
+        for id in Locale.preferredLanguages {
+            let locale = Locale(identifier: id)
+            let language = locale.language.languageCode?.identifier ?? id
+            if language == "zh" {
+                let script = locale.language.script?.identifier
+                let region = locale.region?.identifier
+                let traditional = script == "Hant" || (script == nil && ["TW", "HK", "MO"].contains(region ?? ""))
+                if let e = t[traditional ? "zh-Hant" : "zh-Hans"] { return e }
+            }
+            if language == "no" || language == "nn", let e = t["nb"] { return e }
+            if let e = t[language] { return e }
+        }
+        return t["en"]!
+    }
+
     /// The controls of the Trees scene, in the same languages: season, summer, autumn,
-    /// daylight, lamps, window light, trees, restore defaults.
+    /// daylight, lamps, window light, trees, restore defaults. "Trees" is also the scene's name.
     private static let treesTable: [String: [String]] = [
         "en": ["Season", "Summer", "Autumn", "Daylight", "Lamps", "Window light", "Trees", "Restore Defaults"],
         "ar": ["الفصل", "الصيف", "الخريف", "ضوء النهار", "المصابيح", "ضوء النافذة", "الأشجار", "استعادة الإعدادات الافتراضية"],
@@ -154,38 +251,25 @@ enum RainStrings {
         "zh-Hant": ["季節", "夏季", "秋季", "日光", "路燈", "窗戶燈光", "樹木", "還原預設值"],
     ]
 
-    /// The table key for the user's language.
-    private static var language: String {
-        for id in Locale.preferredLanguages {
-            let locale = Locale(identifier: id)
-            let language = locale.language.languageCode?.identifier ?? id
-            if language == "zh" {
-                let script = locale.language.script?.identifier
-                let region = locale.region?.identifier
-                let traditional = script == "Hant" || (script == nil && ["TW", "HK", "MO"].contains(region ?? ""))
-                return traditional ? "zh-Hant" : "zh-Hans"
-            }
-            if language == "no" || language == "nn" { return "nb" }
-            if table[language] != nil { return language }
-        }
-        return "en"
-    }
+    static var season: String { lookup(treesTable)[0] }
+    static var summer: String { lookup(treesTable)[1] }
+    static var autumn: String { lookup(treesTable)[2] }
+    static var daylight: String { lookup(treesTable)[3] }
+    static var lamps: String { lookup(treesTable)[4] }
+    static var windowLight: String { lookup(treesTable)[5] }
+    static var trees: String { lookup(treesTable)[6] }
+    static var restoreDefaults: String { lookup(treesTable)[7] }
 
-    private static var entry: (String, String, String) { table[language]! }
-    private static func trees(_ index: Int) -> String { (treesTable[language] ?? treesTable["en"]!)[index] }
+    static var street: String { lookup(sceneNames).0 }
+    static var river: String { lookup(sceneNames).1 }
+    static var towers: String { lookup(sceneNames).2 }
+    static var landing: String { lookup(sceneNames).3 }
+    static var airport: String { lookup(sceneNames).4 }
 
     static var showClock: String { entry.0 }
     static var done: String { entry.1 }
     static var scene: String { entry.2 }
-
-    static var season: String { trees(0) }
-    static var summer: String { trees(1) }
-    static var autumn: String { trees(2) }
-    static var daylight: String { trees(3) }
-    static var lamps: String { trees(4) }
-    static var windowLight: String { trees(5) }
-    static var treeCount: String { trees(6) }
-    static var restoreDefaults: String { trees(7) }
+    static var heavyRain: String { entry.3 }
 }
 
 // MARK: - Options sheet
@@ -193,8 +277,15 @@ enum RainStrings {
 final class RainOptionsSheet: NSObject {
 
     let window: NSWindow
+    private let oneShot: Bool
     private let toggle = NSSwitch()
+    private let heavyToggle = NSSwitch()
     private let scenes = NSPopUpButton(frame: .zero, pullsDown: false)
+    var onClockChange: (Bool) -> Void = { _ in }
+    /// Also called when a setting of the Trees scene changes: the scene is then rebuilt.
+    var onSceneChange: (RainScene) -> Void = { _ in }
+    var onHeavyRainChange: (Bool) -> Void = { _ in }
+
     // the Trees scene's own settings, shown only while it is the chosen scene
     private let seasons = NSPopUpButton(frame: .zero, pullsDown: false)
     private let daylight = RainOptionsSheet.slider(RainSettings.daylightRange)
@@ -202,9 +293,6 @@ final class RainOptionsSheet: NSObject {
     private let windowLight = RainOptionsSheet.slider(RainSettings.windowLightRange)
     private let density = RainOptionsSheet.slider(RainSettings.densityRange)
     private var treeRows: [NSView] = []
-    var onClockChange: (Bool) -> Void = { _ in }
-    /// Also called when a setting of the Trees scene changes: the scene is then rebuilt.
-    var onSceneChange: (RainScene) -> Void = { _ in }
 
     /// A slider that reports once, when it is let go: every change regrows the trees.
     private static func slider(_ range: ClosedRange<Float>) -> NSSlider {
@@ -215,17 +303,16 @@ final class RainOptionsSheet: NSObject {
         return slider
     }
 
-    private let reusable: Bool
-
-    /// One sheet per process, reused every time System Settings asks for it:
-    /// the screen saver host does not cope with a fresh window on each request.
-    /// On macOS 27 it is the other way round (see RainView.configureSheet), and there
-    /// a sheet is made for one showing: `reusable` false.
-    init(reusable: Bool = true) {
-        self.reusable = reusable
+    /// A new sheet is made for every request (see `RainView.configureSheet`); the window is
+    /// never released on close, so the host can't end up holding a dead one.
+    ///
+    /// `oneShot` is for macOS 27 (see `RainView.freshConfigureSheet`), where the sheet is
+    /// shown reliably only as a deferred window that is closed for good when done.
+    init(oneShot: Bool = false) {
+        self.oneShot = oneShot
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 160),
-                          styleMask: [.titled], backing: .buffered, defer: !reusable)
-        if reusable { window.isReleasedWhenClosed = false }
+                          styleMask: [.titled], backing: .buffered, defer: oneShot)
+        if !oneShot { window.isReleasedWhenClosed = false }
         super.init()
 
         scenes.addItems(withTitles: RainScene.allCases.map(\.title))
@@ -248,6 +335,10 @@ final class RainOptionsSheet: NSObject {
         }
         let sceneRow = row(RainStrings.scene, scenes)
         let clockRow = row(RainStrings.showClock, toggle)
+        heavyToggle.state = RainOptions.heavyRain ? .on : .off
+        heavyToggle.target = self
+        heavyToggle.action = #selector(heavyToggled(_:))
+        let heavyRow = row(RainStrings.heavyRain, heavyToggle)
 
         seasons.addItems(withTitles: Season.allCases.map(\.title))
         for control in [seasons, daylight, lamps, windowLight, density] as [NSControl] {
@@ -260,7 +351,7 @@ final class RainOptionsSheet: NSObject {
         restoreRow.orientation = .horizontal
         treeRows = [row(RainStrings.season, seasons), row(RainStrings.daylight, daylight),
                     row(RainStrings.lamps, lamps), row(RainStrings.windowLight, windowLight),
-                    row(RainStrings.treeCount, density), restoreRow]
+                    row(RainStrings.trees, density), restoreRow]
 
         let done = NSButton(title: RainStrings.done, target: self, action: #selector(close(_:)))
         done.bezelStyle = .push
@@ -284,7 +375,7 @@ final class RainOptionsSheet: NSObject {
         let separator = NSBox()
         separator.boxType = .separator
 
-        let stack = NSStackView(views: [title, link, separator, sceneRow] + treeRows + [clockRow, buttons])
+        let stack = NSStackView(views: [title, link, separator, sceneRow] + treeRows + [heavyRow, clockRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
@@ -293,7 +384,7 @@ final class RainOptionsSheet: NSObject {
         stack.setCustomSpacing(16, after: separator)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [separator, sceneRow, clockRow, buttons] + treeRows {
+        for v in [separator, sceneRow, heavyRow, clockRow, buttons] + treeRows {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         }
@@ -308,7 +399,7 @@ final class RainOptionsSheet: NSObject {
             content.widthAnchor.constraint(greaterThanOrEqualToConstant: 340),
         ])
         window.contentView = content
-        refresh()
+        showTrees(RainSettings.load())
     }
 
     /// Fits the window to its rows, keeping its top edge where it is.
@@ -331,6 +422,7 @@ final class RainOptionsSheet: NSObject {
     /// Shows the stored settings (they may have changed since the sheet was last open).
     func refresh() {
         toggle.state = RainOptions.showClock ? .on : .off
+        heavyToggle.state = RainOptions.heavyRain ? .on : .off
         scenes.selectItem(at: RainScene.allCases.firstIndex(of: RainOptions.scene) ?? 0)
         showTrees(RainSettings.load())
     }
@@ -375,6 +467,12 @@ final class RainOptionsSheet: NSObject {
         apply(settings)
     }
 
+    @objc private func heavyToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.heavyRain = on
+        onHeavyRainChange(on)
+    }
+
     @objc private func toggled(_ sender: NSSwitch) {
         let on = sender.state == .on
         RainOptions.showClock = on
@@ -390,12 +488,18 @@ final class RainOptionsSheet: NSObject {
     }
 
     @objc private func close(_ sender: Any?) {
+        dismiss()
+    }
+
+    /// Ends the sheet however it was presented, and takes it off screen.
+    func dismiss() {
         if let parent = window.sheetParent {
             parent.endSheet(window)
-        } else if reusable {
-            window.orderOut(nil)
-        } else {
+            if oneShot { return }
+        } else if oneShot {
             window.close()
+            return
         }
+        window.orderOut(nil)
     }
 }
