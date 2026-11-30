@@ -16,7 +16,7 @@
 import Foundation
 import simd
 
-final class TreeField {
+final class TreeField: SceneWorld {
 
     /// Room in the sprite buffer. build() thins the foliage if a scene would need more.
     static let maxSprites = 131_072
@@ -227,8 +227,10 @@ final class TreeField {
         second.w = settings.windowLight
         return (first, second, SIMD4(c.x, c.y, c.z, 0))
     }
-    /// scene = trees, autumn, daylight, wind direction
-    var modeParams: SIMD4<Float> { SIMD4(1, autumn ? 1 : 0, daylight, windDir) }
+    /// autumn, daylight, wind direction, unused — passed to the shaders as `U.n`.
+    var treeParams: SIMD4<Float> { SIMD4(autumn ? 1 : 0, daylight, windDir, 0) }
+    /// The clock is not in that corner among trees: it is a reflection low in the pane.
+    var keepClockCornerClear = false
 
     init(seed: UInt64, settings: RainSettings, detail: Float) {
         self.rng = RandomGenerator(seed: seed)
@@ -264,6 +266,8 @@ final class TreeField {
         }
         return n
     }
+
+    func writeShapes(into p: UnsafeMutablePointer<GPUShape>, capacity: Int) -> Int { 0 }
 
     /// Everything in view, back to front.
     func write(into p: UnsafeMutablePointer<GPUSprite>, capacity: Int) -> Int {

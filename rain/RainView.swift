@@ -16,6 +16,25 @@ final class RainView: ScreenSaverView {
     /// the old ones, so live instances are tracked to shut stale ones down.
     private static let instances = NSHashTable<RainView>.weakObjects()
 
+    /// One activation spans every display: all screens started within a few seconds
+    /// share the seed, so they show the same randomly built scene.
+    private static var sharedSeed: UInt64 = 0
+    private static var sharedSeedTime: CFTimeInterval = -1_000
+
+    private static func activationSeed() -> UInt64 {
+        let now = CACurrentMediaTime()
+        if now - sharedSeedTime > 4 {
+            sharedSeed = UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1
+        }
+        sharedSeedTime = now
+        return sharedSeed
+    }
+
+    /// The display this view is on (nil while it is not in a window yet).
+    private var displayID: UInt32? {
+        (window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
     private let metalLayer = CAMetalLayer()
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
@@ -91,9 +110,11 @@ final class RainView: ScreenSaverView {
 
     override func startAnimation() {
         super.startAnimation()
-        // A fresh full-screen run makes every older full-screen instance stale.
-        if !isPreview {
-            for view in Self.instances.allObjects where view !== self && !view.isPreview {
+        // A fresh run makes an older instance stale only on the same display —
+        // with several displays, each one has its own live instance.
+        if !isPreview, let mine = displayID {
+            for view in Self.instances.allObjects
+            where view !== self && !view.isPreview && view.displayID == mine {
                 view.shutDown()
             }
         }
@@ -124,7 +145,9 @@ final class RainView: ScreenSaverView {
         renderer = RainRenderer(layer: metalLayer,
                                 bundle: Bundle(for: RainView.self),
                                 isPreview: isPreview,
-                                settings: RainSettings.load())
+                                scene: RainOptions.scene,
+                                settings: RainSettings.load(),
+                                worldSeed: isPreview ? nil : Self.activationSeed())
         renderer?.clockEnabled = RainOptions.showClock
     }
 
@@ -142,80 +165,24 @@ final class RainView: ScreenSaverView {
 
     // MARK: - Options
 
-    private var optionsSheet: RainOptionsSheet?
-
-    // Options sheet bookkeeping, shared by all views in this host process
-    private static var sheetRequests = 0
-    private static var lastSheetRequest: CFTimeInterval = 0
-    private static var lastSheet: NSWindow?
-    private static var primer: NSWindow?
+    private static var optionsSheet: RainOptionsSheet?
 
     override var hasConfigureSheet: Bool { true }
 
-    /// System Settings runs the sheet properly only the first time it asks a host process
-    /// for one. On later clicks of Options it still asks, and reports nothing wrong, but the
-    /// sheet never reaches the screen, unless this process has just put a window of its
-    /// own in front. So every request after the first is primed with an invisible window,
-    /// which stays until that sheet is closed.
     override var configureSheet: NSWindow? {
-        let now = CACurrentMediaTime()
-        if now - Self.lastSheetRequest < 1.0, let sheet = Self.lastSheet {
-            return sheet            // asked twice for the same click
+        let sheet = Self.optionsSheet ?? RainOptionsSheet()
+        Self.optionsSheet = sheet
+        sheet.refresh()
+        // every live view (the thumbnail in System Settings included) reacts immediately
+        sheet.onClockChange = { on in
+            for view in RainView.instances.allObjects { view.renderer?.clockEnabled = on }
         }
-        Self.lastSheetRequest = now
-        Self.sheetRequests += 1
-
-        if Self.sheetRequests > 1 {
-            // borderless and clear: a titled window keeps its glass backing even at alpha 0
-            let primer = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
-                                 styleMask: [.borderless], backing: .buffered, defer: true)
-            primer.isReleasedWhenClosed = false
-            primer.isOpaque = false
-            primer.backgroundColor = .clear
-            primer.hasShadow = false
-            primer.alphaValue = 0
-            primer.ignoresMouseEvents = true
-            primer.level = .modalPanel
-            primer.hidesOnDeactivate = false
-            primer.center()
-            NSApp.activate(ignoringOtherApps: true)
-            primer.makeKeyAndOrderFront(nil)
-            primer.orderFrontRegardless()
-            Self.primer?.orderOut(nil)
-            Self.primer = primer
-        }
-
-        let sheet = RainOptionsSheet(onChange: { [weak self] on in
-            // the live thumbnail in System Settings reacts immediately
-            self?.renderer?.clockEnabled = on
-        }, onSceneChange: { [weak self] in
-            self?.settingsChanged()
-        })
-        optionsSheet = sheet
-        Self.lastSheet = sheet.window
-
-        // The primer has to stay for as long as the sheet is up: taking it away ends the
-        // sheet. So wait until the sheet has come and gone again.
-        if let primer = Self.primer {
-            let window = sheet.window
-            var shown = false
-            var ticks = 0
-            Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
-                ticks += 1
-                if window.isVisible { shown = true }
-                let gone = shown && !window.isVisible
-                let neverCame = !shown && ticks > 20
-                guard gone || neverCame || Self.primer !== primer else { return }
-                timer.invalidate()
-                primer.orderOut(nil)
-                if Self.primer === primer { Self.primer = nil }
+        sheet.onSceneChange = { _ in
+            for view in RainView.instances.allObjects where view.renderer != nil {
+                view.renderer = nil          // rebuilt with the new scene on the next frame
+                view.lastTimestamp = 0
             }
         }
         return sheet.window
-    }
-
-    /// Running views rebuild their renderer, so the preview shows the new scene at once.
-    private func settingsChanged() {
-        for view in Self.instances.allObjects { view.renderer = nil }
     }
 }

@@ -4,7 +4,7 @@
 //  Runs the built Rain.saver in an ordinary window, so that changes can be looked at
 //  without installing the saver. Started by preview.sh; not part of the saver itself.
 //
-//  Keys: 1 street · 2 trees, summer · 3 trees, autumn · R new random scene
+//  Keys: 1 street · 2 trees, summer · 3 trees, autumn · 4 river · 5 Tokyo · R new random scene
 //        O options sheet · F full screen · ⌘Q quit
 //  The trees' settings, the same ones as the sliders in the options sheet; each key
 //  steps through a few levels:
@@ -70,9 +70,11 @@ final class PreviewController: NSObject, NSApplicationDelegate {
             item.keyEquivalentModifierMask = []
             item.target = self
         }
-        add("City street at night", #selector(showStreet), "1")
+        add("Street", #selector(showStreet), "1")
         add("Trees, summer", #selector(showSummer), "2")
         add("Trees, autumn", #selector(showAutumn), "3")
+        add("River", #selector(showRiver), "4")
+        add("Tokyo", #selector(showTokyo), "5")
         scene.addItem(.separator())
         add("New random scene", #selector(newScene), "r")
         add("Options…", #selector(showOptions), "o")
@@ -99,16 +101,19 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         saver = view
     }
 
-    private func choose(scene: Int, season: Int) {
-        defaults?.set(scene, forKey: "scene")
-        defaults?.set(season, forKey: "season")
+    /// Scenes by the names RainScene stores them under.
+    private func choose(scene: String, season: Int? = nil) {
+        defaults?.set(scene, forKey: "Scene")
+        if let season { defaults?.set(season, forKey: "season") }
         defaults?.synchronize()
         reload()
     }
 
-    @objc private func showStreet() { choose(scene: 0, season: defaults?.integer(forKey: "season") ?? 0) }
-    @objc private func showSummer() { choose(scene: 1, season: 0) }
-    @objc private func showAutumn() { choose(scene: 1, season: 1) }
+    @objc private func showStreet() { choose(scene: "street") }
+    @objc private func showSummer() { choose(scene: "trees", season: 0) }
+    @objc private func showAutumn() { choose(scene: "trees", season: 1) }
+    @objc private func showRiver() { choose(scene: "river") }
+    @objc private func showTokyo() { choose(scene: "tokyo") }
     /// A different scene; the lighting keys then keep it, so that levels can be compared.
     @objc private func newScene() {
         defaults?.set(Int.random(in: 1...Int(Int32.max)), forKey: "previewSeed")
@@ -147,7 +152,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         func stored(_ key: String, _ standard: Double) -> Double {
             (defaults?.object(forKey: key) as? NSNumber)?.doubleValue ?? standard
         }
-        window.title = String(format: "Rain preview  ·  A daylight %.2f  ·  W window light %.2f  ·  L lamps %.2f  ·  T trees %.2f  ·  1 2 3 scene  R new  O options  F full screen",
+        window.title = String(format: "Rain preview  ·  A daylight %.2f  ·  W window light %.2f  ·  L lamps %.2f  ·  T trees %.2f  ·  1–5 scene  R new  O options  F full screen",
                               stored("daylight", 1), stored("windowLight", 0), stored("lamps", 1), stored("density", 1))
     }
 

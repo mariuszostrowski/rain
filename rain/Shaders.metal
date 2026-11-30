@@ -20,13 +20,15 @@ struct Uniforms {
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 g; // neon clock region: x, y, width, height (glass units)
     float4 h; // neon clock brightness (flicker), enabled, padding around the digits, -
-    float4 m; // scene (0 street, 1 trees), autumn, daylight, wind direction
+    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Trees), shape-layer weights: sharp, soft, haze
+    float4 n; // trees: autumn, daylight, wind direction, -
     float4 l0; // trees: first lamp, foot x, foot y, power | x of the light by the window
     float4 l1; // trees: second lamp | strength of the light by the window
     float4 lc; // trees: colour of the lamps
 };
-struct DropInstance   { float4 a; float4 b; }; // a: x, y, radius, stretch
-struct BokehInstance  { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
+struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
+struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
+struct ShapeInstance { float4 a; float4 b; float4 c; float4 d; }; // p0p1 | p2p3 | rgb, intensity | kind, width, pattern, reflection
 struct SpriteInstance { float4 a; float4 b; float4 c; float4 d; }; // a: x0, y0, x1, y1 | b: r0, r1, softness, opacity | c: rgb, parallax | d: kind, seed, foot of a trunk
 
 constant float kGroundNear = 0.06;   // trees: perspective of the ground, 1 / depth at the bottom edge
@@ -124,6 +126,77 @@ float3 proceduralStreet(float2 g, float aspect, float4 P) {
     return mix(col, asphalt, road);
 }
 
+// River: night sky, a far skyline of lit windows, dark water, the window ledge.
+float3 riverBackground(float2 g, float t, float4 P) {
+    float hz = P.x, sk = P.y;
+    float y = g.y;
+    float3 col = float3(0.004, 0.007, 0.016) * (1.2 - y);
+    col += float3(0.04, 0.024, 0.012) * exp(-abs(y - hz) * 9.0);
+
+    // skyline: blocks of different heights with softened edges
+    float bx = g.x * 9.0;
+    float h0 = fbm(float2(floor(bx) / 9.0 * 3.0 + 2.0 + sk, 5.0), 2);
+    float h1 = fbm(float2(floor(bx + 1.0) / 9.0 * 3.0 + 2.0 + sk, 5.0), 2);
+    float skyLine = hz - (0.05 + 0.20 * mix(h0, h1, smoothstep(0.88, 1.0, fract(bx))));
+    float bld = smoothstep(skyLine - 0.004, skyLine + 0.004, y) * (1.0 - smoothstep(hz - 0.003, hz + 0.003, y));
+    float win = smoothstep(0.6, 0.85, fbm(float2(g.x * 35.0, y * 45.0) + sk, 2)) * bld;
+    col = col * (1.0 - bld * 0.75) + bld * float3(0.006, 0.006, 0.008) + win * float3(0.08, 0.055, 0.028);
+
+    // water with slow horizontal ripples catching the city glow
+    float water = smoothstep(hz - 0.002, hz + 0.004, y);
+    float dy = max(y - hz, 0.0);
+    float ripple = fbm(float2(g.x * 4.0, pow(dy, 0.6) * 120.0 + t * 0.35), 3);
+    float3 wcol = float3(0.003, 0.007, 0.011) + float3(0.03, 0.018, 0.01) * exp(-dy * 8.0) * ripple;
+    col = mix(col, wcol, water);
+
+    // the window ledge along the bottom of the frame
+    col *= 1.0 - smoothstep(0.925, 0.945, y) * 0.75;
+    return col;
+}
+
+// Rain hitting the river: rings spreading on the water and tiny splashes.
+// Worked out on the water plane, so perspective flattens the rings by itself.
+float rainRings(float2 g, float aspect, float t, float hz) {
+    const float camH = 8.0, f = 0.9;
+    float dy = max(g.y - hz, 0.006);
+    float onWater = step(hz + 0.006, g.y) * (1.0 - step(0.925, g.y));
+    float z = camH * f / dy;                         // metres to that point of the water
+    float x = (g.x - aspect * 0.5) * z / f;
+    float fade = 1.0 - smoothstep(40.0, 90.0, z);
+    float total = 0.0;
+    for (int layer = 0; layer < 2; layer++) {
+        float fl = float(layer);
+        float cell = 1.1 + fl * 0.45;
+        float2 w = float2(x, z) / cell + float2(fl * 17.3, fl * 5.1);
+        float2 id = floor(w);
+        float2 fp = fract(w);
+        float3 h = hash32(id + 7.0 * fl);
+        float2 c = 0.25 + 0.5 * h.xy;
+        float period = 0.7 + 1.0 * h.z;
+        float phase = hash12(id * 1.7 + 3.0 + fl);
+        float age = fract(t / period + phase) * period;   // seconds since the drop landed
+        float d = length((fp - c) * cell);                 // metres from the impact
+        float r = age * 0.75;
+        float life = saturate(1.0 - age / 0.7);
+        float wd = max(fwidth(d) * 1.2, 0.015);
+        float ring = (1.0 - smoothstep(0.0, wd, abs(d - r))) * life * life;
+        float ring2 = (1.0 - smoothstep(0.0, wd, abs(d - r * 0.55))) * life * life * 0.5;
+        float splash = (1.0 - smoothstep(0.0, max(fwidth(d) * 1.5, 0.03), d)) * saturate(1.0 - age / 0.08);
+        total += ring + ring2 + splash * 1.5;
+    }
+    return total * fade * onWater;
+}
+
+// Tokyo: a dark canyon of buildings, purple haze glowing above the street.
+float3 tokyoBackground(float2 g, float4 P) {
+    float vx = P.x, vy = P.y;
+    float3 col = float3(0.006, 0.004, 0.010);
+    float dvp = length(float2((g.x - vx) / 0.45, (g.y - vy + 0.25) / 0.45));
+    col += exp(-dvp * 2.2) * float3(0.09, 0.03, 0.12);
+    float road = smoothstep(vy - 0.005, vy + 0.03, g.y);
+    return col * (1.0 - road * 0.3) + road * float3(0.004, 0.004, 0.007);
+}
+
 // Grass: a few rows of blades are tested per pixel, nearer rows drawn over farther
 // ones. Rows are spaced evenly in log depth, so on screen they stay as far apart as the
 // blades are tall. Waves of wind roll across and each blade bends from the root.
@@ -131,7 +204,7 @@ float3 proceduralStreet(float2 g, float aspect, float4 P) {
 float3 grassBlades(float3 soil, float3 grass, float2 g, float pixel, constant Uniforms& U) {
     float aspect = U.a.x, t = U.a.y;
     float horizon = U.e.y, sk = U.e.w;
-    float autumn = U.m.y, windDir = U.m.w;
+    float autumn = U.n.x, windDir = U.n.z;
     float gy = (g.y - horizon) / (1.0 - horizon);
     if (gy <= 0.0) return soil;
     const float rowStep = 1.07, spacing = 0.022;
@@ -177,11 +250,11 @@ float lampPool(float2 g, float4 lamp) {
     return lamp.z / pow(1.0 + dot(d, d), 1.5);
 }
 
-// Backdrop for the trees: a dark overcast sky, distant woods and wet grass.
+// Trees: a dark overcast sky, distant woods and wet grass. The trees themselves are sprites.
 float3 proceduralPark(float2 g, constant Uniforms& U) {
     float aspect = U.a.x, t = U.a.y;
     float horizon = U.e.y, tint = U.e.z, sk = U.e.w;
-    float autumn = U.m.y, light = U.m.z;
+    float autumn = U.n.x, light = U.n.y;
     float y = g.y;
     float pixel = fwidth(g.x);                       // before any branch
     float3 glow = mix(float3(0.300, 0.320, 0.345), float3(0.360, 0.320, 0.270), tint);
@@ -266,17 +339,43 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
                               texture2d<float> clock1 [[texture(2)]],
                               texture2d<float> clock2 [[texture(3)]],
                               texture2d<float> clock3 [[texture(4)]],
+                              texture2d<float> shapesSharp [[texture(5)]],
+                              texture2d<float> shapesSoft [[texture(6)]],
+                              texture2d<float> shapesHaze [[texture(7)]],
                               sampler s [[sampler(0)]]) {
     float aspect = U.a.x;
+    float t = U.a.y;
+    float kind = U.m.x;
     float2 uvS = (in.uv - 0.5) / U.k.w + 0.5 + U.f.xy;   // parallax: far street
     float2 g = float2(uvS.x * aspect, uvS.y);
     float3 col;
-    if (U.m.x > 0.5)      col = proceduralPark(g, U);
-    else if (U.c.y > 0.5) col = photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z;
-    else                  col = proceduralStreet(g, aspect, U.e);
+    if (kind < 0.5) {
+        col = U.c.y > 0.5 ? photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z : proceduralStreet(g, aspect, U.e);
+    } else if (kind < 1.5) {
+        col = riverBackground(g, t, U.e);
+    } else if (kind < 2.5) {
+        col = tokyoBackground(g, U.e);
+    } else {
+        col = proceduralPark(g, U);
+    }
+
+    // neon tubes, panels and reflection streaks, out of focus at three radii
+    if (kind > 0.5 && kind < 2.5) {
+        float3 soft = shapesSoft.sample(s, in.uv).rgb;
+        float3 layer = shapesSharp.sample(s, in.uv).rgb * U.m.y + soft * U.m.z
+                     + shapesHaze.sample(s, in.uv).rgb * U.m.w;
+        if (kind < 1.5) {
+            float hz = U.e.x;
+            float water = smoothstep(hz, hz + 0.01, g.y);
+            // the rain-stirred surface breaks the reflections up
+            layer *= mix(1.0, 0.65 + 0.7 * vnoise(float2(g.x * 180.0, g.y * 900.0 + t * 2.0)), water);
+            col += rainRings(g, aspect, t, hz) * (soft * 2.4 + 0.004);
+        }
+        col += layer;
+    }
     // the sign hangs just behind the glass: it drifts with the bokeh layer.
     // (Among trees the clock is a reflection in the pane instead: paneReflection.)
-    if (U.m.x < 0.5) {
+    if (kind < 2.5) {
         float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
         col += neonClock(gs, U, clock0, clock1, clock2, clock3, s);
     }
@@ -471,6 +570,83 @@ fragment float4 bokehFragment(BokehVOut in [[stage_in]]) {
     return float4(col * in.color * in.intensity, 1.0);
 }
 
+// ───────────────────────── neon shapes & streaks ─────────────────────────
+
+struct ShapeVOut {
+    float4 position [[position]];
+    float2 g;
+    float2 uv;
+    float2 p0;
+    float2 p1;
+    float4 color;
+    float4 info;
+};
+
+vertex ShapeVOut shapeVertex(uint vid [[vertex_id]],
+                             uint iid [[instance_id]],
+                             const device ShapeInstance* inst [[buffer(0)]],
+                             constant Uniforms& U [[buffer(1)]]) {
+    ShapeInstance sh = inst[iid];
+    float aspect = U.a.x;
+    float2 off = U.f.zw;                       // drifts with the bokeh layer
+    float2 pos, uv;
+    if (sh.d.x > 0.5 && sh.d.x < 1.5) {        // tube: a capsule around p0→p1
+        float2 p0 = sh.a.xy, p1 = sh.a.zw;
+        float2 dir = p1 - p0;
+        float len = length(dir);
+        dir = len > 1e-6 ? dir / len : float2(1.0, 0.0);
+        float2 nrm = float2(-dir.y, dir.x);
+        float h = sh.d.y;                      // = 2 × half width: room for the soft edge
+        float2 corner = kQuad[vid];
+        float2 base = corner.x < 0.0 ? p0 - dir * h : p1 + dir * h;
+        pos = base + nrm * corner.y * h;
+        uv = corner;
+    } else {                                   // panel / streak: corners p0 p1 p2 p3, strip order 0 1 3 2
+        float2 P[4] = { sh.a.xy, sh.a.zw, sh.b.zw, sh.b.xy };
+        pos = P[vid];
+        uv = float2((vid == 1 || vid == 3) ? 1.0 : 0.0, vid >= 2 ? 1.0 : 0.0);
+    }
+    ShapeVOut o;
+    o.g = pos + off;
+    o.position = float4(glassToClip(o.g, aspect), 0.0, 1.0);
+    o.uv = uv;
+    o.p0 = sh.a.xy + off;
+    o.p1 = sh.a.zw + off;
+    o.color = sh.c;
+    o.info = sh.d;
+    return o;
+}
+
+fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[buffer(0)]]) {
+    float kind = in.info.x;
+    float pattern = in.info.z;
+    float t = U.a.y;
+    float m = 1.0;
+    if (kind > 0.5 && kind < 1.5) {
+        float2 pa = in.g - in.p0, ba = in.p1 - in.p0;
+        float hh = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-10), 0.0, 1.0);
+        float d = length(pa - ba * hh);
+        float hw = in.info.y * 0.5;
+        m = 1.0 - smoothstep(hw * 0.5, hw * 1.9, d);
+    } else if (kind > 1.5) {                   // water streak: fades away, shimmers
+        m = exp(-in.uv.y * 1.8) * smoothstep(0.5, 0.8, vnoise(float2(in.g.x * 40.0, in.g.y * 320.0 + t * 1.5)));
+    } else if (pattern > 0.0) {                // lettering
+        m = 0.45 + 0.55 * smoothstep(0.35, 0.6, vnoise(float2(in.g.x * 500.0, in.g.y * pattern)));
+    } else if (pattern < -0.5) {               // LED screen: two complementary colour fields + scanlines
+        float split = smoothstep(0.3, 0.7, vnoise(float2(in.g.x * 8.0, in.g.y * 10.0 + t * 0.2)));
+        m = (pattern > -1.5 ? split : 1.0 - split) * (0.7 + 0.3 * sin(in.g.y * 1400.0));
+    }
+    if (in.info.w > 0.5) {                     // reflection in the wet road
+        m *= 0.4 + 0.6 * smoothstep(0.4, 0.7, vnoise(float2(in.g.x * 60.0, in.g.y * 6.0)));
+    }
+    if (U.h.y > 0.5) {                         // keep the neon clock's corner calm
+        float aspect = U.a.x;
+        float corner = smoothstep(aspect - 0.75, aspect - 0.45, in.g.x) * (1.0 - smoothstep(0.26, 0.42, in.g.y));
+        m *= 1.0 - 0.75 * corner;
+    }
+    return float4(in.color.rgb * in.color.a * m, 1.0);
+}
+
 // ───────────────────────── 3. water height field ─────────────────────────
 
 struct DropVOut {
@@ -554,6 +730,34 @@ fragment float4 fogFragment(FSOut in [[stage_in]],
 
 // ───────────────────────── 5. composite ─────────────────────────
 
+// Falling rain between the window and the river: thin streaks, only visible
+// where there is light behind them.
+float rainCurtain(float2 g, float t) {
+    // Each streak is a drop smeared by the exposure: ~2–3 % of the screen height,
+    // falling at roughly half a screen per second. The far layer is slower,
+    // shorter and fainter, which gives the curtain some depth.
+    const float speeds[2]  = { 0.55, 0.36 };     // screen heights per second
+    const float lengths[2] = { 0.028, 0.017 };   // screen heights
+    const float columns[2] = { 300.0, 460.0 };   // streak columns across the screen height
+    const float gains[2]   = { 1.0, 0.55 };
+    float total = 0.0;
+    for (int L = 0; L < 2; L++) {
+        float fl = float(L);
+        float2 p = float2(g.x + g.y * 0.05, g.y);
+        float column = floor(p.x * columns[L]);
+        float lx = fract(p.x * columns[L]) - 0.5;
+        float h = hash12(float2(column, 11.0 + fl));
+        float rep = 2.5 + 2.0 * h;                       // drops per screen height in this column
+        float speed = speeds[L] * (0.85 + 0.3 * h);
+        float v = fract((p.y - t * speed) * rep + h * 7.0);
+        float len = lengths[L] * rep * (0.8 + 0.4 * h);  // streak length as a fraction of the cycle
+        float streak = smoothstep(0.0, len * 0.3, v) * (1.0 - smoothstep(len * 0.55, len, v));
+        float line = 1.0 - smoothstep(0.08, 0.35, abs(lx));
+        total += streak * line * step(0.5, h) * (0.4 + 0.6 * h) * gains[L];
+    }
+    return total;
+}
+
 struct Bead { float2 n; float mask; };
 
 // Tiny droplets: condensation beads on the fog, or residue left in fresh trails.
@@ -605,14 +809,14 @@ float3 softClock(float2 q, float3 tube, constant Uniforms& U,
 // polish of the table top. It shows best against the dark and where the glass is clear.
 float3 paneReflection(float2 uv, float aspect, float fog, float3 behind, constant Uniforms& U,
                       texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s) {
-    if (U.m.x < 0.5 || U.h.y < 0.5) return float3(0.0);
+    if (U.m.x < 2.5 || U.h.y < 0.5) return float3(0.0);
     const float padding = U.h.z;
     const float table = 0.875;                        // where the table top meets the clock
     float2 gs = float2(uv.x * aspect, uv.y);
     // NeonClock lays the digits out in the top-right corner; bring them down to the table
     float drop = table - 0.012 - (U.g.y + U.g.w - padding);
     if (gs.y < U.g.y + drop) return float3(0.0);      // above the clock there is nothing
-    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), U.m.y);
+    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), U.n.x);
     float middle = U.g.x + U.g.z * 0.5;
     float reach = (gs.x - middle) / (U.g.z * 0.5 - padding + 0.10);
 
@@ -677,6 +881,9 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
 
     float3 blurCol = blurT.sample(s, uv).rgb;
     float lum = dot(blurCol, float3(0.2126, 0.7152, 0.0722));
+    if (U.m.x > 0.5 && U.m.x < 1.5) {
+        clearCol += rainCurtain(float2(uv.x * aspect, uv.y), t) * blurCol * 1.8;
+    }
     float3 fogCol = blurCol * 0.8 + lum * 0.12 + float3(0.008, 0.010, 0.013); // milky scatter
     float3 glass = mix(clearCol, fogCol, fog);
 

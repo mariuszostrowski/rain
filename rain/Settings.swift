@@ -2,23 +2,11 @@
 //  Settings.swift
 //  rain
 //
-//  What is behind the glass. Stored in the screen saver's own defaults domain
-//  and edited from the Options sheet in System Settings.
+//  The Trees scene's own settings. Stored in the screen saver's defaults domain
+//  like the options in RainOptions.swift, and edited from the same Options sheet.
 //
 
 import ScreenSaver
-
-enum SceneKind: Int, CaseIterable {
-    case street = 0
-    case trees = 1
-
-    var title: String {
-        switch self {
-        case .street: return RainStrings.cityStreet
-        case .trees:  return RainStrings.treesInTheBreeze
-        }
-    }
-}
 
 enum Season: Int, CaseIterable {
     case summer = 0
@@ -33,10 +21,9 @@ enum Season: Int, CaseIterable {
 }
 
 struct RainSettings: Equatable {
-    var scene: SceneKind = .street
     var season: Season = .summer
 
-    // The trees scene. 1 is the standard look for each.
+    // 1 is the standard look for each
     var daylight: Float = 1         // light left in the sky
     var lamps: Float = 1            // the lamps among the trees
     var windowLight: Float = 0      // light from the window falling on what is close; normally off
@@ -51,7 +38,6 @@ struct RainSettings: Equatable {
     static let windowLightRange: ClosedRange<Float> = 0.0...3.0
     static let densityRange: ClosedRange<Float> = 0.5...2.0
 
-    private static let sceneKey = "scene"
     private static let seasonKey = "season"
     private static let daylightKey = "daylight"
     private static let lampsKey = "lamps"
@@ -64,7 +50,7 @@ struct RainSettings: Equatable {
         return ScreenSaverDefaults(forModuleWithName: module)
     }
 
-    /// Missing or unknown values fall back to the original night street and the standard trees.
+    /// Missing or unknown values fall back to the standard trees in summer.
     static func load() -> RainSettings {
         guard let defaults else { return RainSettings() }
         let standard = RainSettings()
@@ -72,8 +58,7 @@ struct RainSettings: Equatable {
             let stored = (defaults.object(forKey: key) as? NSNumber)?.floatValue ?? fallback
             return min(max(stored, range.lowerBound), range.upperBound)
         }
-        return RainSettings(scene: SceneKind(rawValue: defaults.integer(forKey: sceneKey)) ?? .street,
-                            season: Season(rawValue: defaults.integer(forKey: seasonKey)) ?? .summer,
+        return RainSettings(season: Season(rawValue: defaults.integer(forKey: seasonKey)) ?? .summer,
                             daylight: value(daylightKey, standard.daylight, daylightRange),
                             lamps: value(lampsKey, standard.lamps, lampsRange),
                             windowLight: value(windowLightKey, standard.windowLight, windowLightRange),
@@ -83,7 +68,6 @@ struct RainSettings: Equatable {
 
     func save() {
         guard let defaults = Self.defaults else { return }
-        defaults.set(scene.rawValue, forKey: Self.sceneKey)
         defaults.set(season.rawValue, forKey: Self.seasonKey)
         defaults.set(daylight, forKey: Self.daylightKey)
         defaults.set(lamps, forKey: Self.lampsKey)
