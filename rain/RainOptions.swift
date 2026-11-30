@@ -215,12 +215,17 @@ final class RainOptionsSheet: NSObject {
         return slider
     }
 
+    private let reusable: Bool
+
     /// One sheet per process, reused every time System Settings asks for it:
     /// the screen saver host does not cope with a fresh window on each request.
-    override init() {
+    /// On macOS 27 it is the other way round (see RainView.configureSheet), and there
+    /// a sheet is made for one showing: `reusable` false.
+    init(reusable: Bool = true) {
+        self.reusable = reusable
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 160),
-                          styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+                          styleMask: [.titled], backing: .buffered, defer: !reusable)
+        if reusable { window.isReleasedWhenClosed = false }
         super.init()
 
         scenes.addItems(withTitles: RainScene.allCases.map(\.title))
@@ -387,8 +392,10 @@ final class RainOptionsSheet: NSObject {
     @objc private func close(_ sender: Any?) {
         if let parent = window.sheetParent {
             parent.endSheet(window)
-        } else {
+        } else if reusable {
             window.orderOut(nil)
+        } else {
+            window.close()
         }
     }
 }
