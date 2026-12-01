@@ -1,0 +1,58 @@
+#!/bin/zsh
+# Build Rain.saver without Xcode (Command Line Tools only).
+# Shaders are compiled at runtime from Shaders.metal, since the CLT have no `metal` compiler.
+#   ./build.sh            -> build/Rain.saver
+#   ./build.sh install    -> also copy to ~/Library/Screen Savers
+set -euo pipefail
+cd "${0:A:h}"
+
+OUT=build/Rain.saver/Contents
+rm -rf build
+mkdir -p "$OUT/MacOS" "$OUT/Resources"
+
+for arch in arm64 x86_64; do
+  swiftc -O -swift-version 5 -target $arch-apple-macos26.0 -module-name Rain \
+    -emit-library -Xlinker -bundle -o build/Rain-$arch rain/*.swift \
+    -framework ScreenSaver -framework Metal -framework QuartzCore -framework AppKit
+done
+lipo -create build/Rain-arm64 build/Rain-x86_64 -output "$OUT/MacOS/Rain"
+rm build/Rain-arm64 build/Rain-x86_64
+
+cp rain/Shaders.metal rain/thumbnail.png rain/thumbnail@2x.png "$OUT/Resources/"
+# Optional custom street photos (see "Your own street" in README.md).
+for f in rain/background*.{jpg,jpeg,heic,png}(N); do cp "$f" "$OUT/Resources/"; done
+
+# Version and bundle ID come from the Xcode project so the two builds stay in sync.
+setting() { sed -nE "s/.*\"$1\": \"([^\"]*)\".*/\1/p" rain.xcodeproj/project.xcproj | head -1; }
+VERSION=$(setting MARKETING_VERSION)
+BUILD=$(setting CURRENT_PROJECT_VERSION)
+BUNDLE_ID=$(setting PRODUCT_BUNDLE_IDENTIFIER)
+
+cat > "$OUT/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>Rain</string>
+  <key>CFBundleExecutable</key><string>Rain</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Rain</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>NSPrincipalClass</key><string>RainView</string>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign - build/Rain.saver
+echo "Built build/Rain.saver"
+
+if [[ "${1:-}" == install ]]; then
+  rm -rf ~/Library/Screen\ Savers/Rain.saver
+  cp -R build/Rain.saver ~/Library/Screen\ Savers/
+  echo "Installed to ~/Library/Screen Savers/Rain.saver"
+fi
