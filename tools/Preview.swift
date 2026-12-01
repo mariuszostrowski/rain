@@ -4,10 +4,10 @@
 //  Runs the built Rain.saver in an ordinary window, so that changes can be looked at
 //  without installing the saver. Started by preview.sh; not part of the saver itself.
 //
-//  Keys: 1 street · 2 trees, summer · 3 trees, autumn · 4 river · 5 Tokyo · 6 skyscrapers
+//  Keys: 1 street · 2 city park, summer · 3 city park, autumn · 4 river · 5 Tokyo · 6 skyscrapers
 //        7 landing · 8 airport · R new random scene
 //        H heavy rain · O options sheet · F full screen · ⌘Q quit
-//  The trees' settings, the same ones as the sliders in the options sheet; each key
+//  The city park's settings, the same ones as the sliders in the options sheet; each key
 //  steps through a few levels:
 //        A daylight · W light from the window · L lamps · T number of trees
 //
@@ -72,8 +72,8 @@ final class PreviewController: NSObject, NSApplicationDelegate {
             item.target = self
         }
         add("Street", #selector(showStreet), "1")
-        add("Trees, summer", #selector(showSummer), "2")
-        add("Trees, autumn", #selector(showAutumn), "3")
+        add("City Park, summer", #selector(showSummer), "2")
+        add("City Park, autumn", #selector(showAutumn), "3")
         add("River", #selector(showRiver), "4")
         add("Tokyo", #selector(showTokyo), "5")
         add("Skyscrapers", #selector(showTowers), "6")
@@ -85,10 +85,10 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         add("Options…", #selector(showOptions), "o")
         add("Full screen", #selector(toggleFullScreen), "f")
         scene.addItem(.separator())
-        add("Trees: next daylight level", #selector(nextDaylight), "a")
-        add("Trees: next window light level", #selector(nextWindowLight), "w")
-        add("Trees: next lamp level", #selector(nextLamps), "l")
-        add("Trees: next density", #selector(nextDensity), "t")
+        add("City Park: next daylight level", #selector(nextDaylight), "a")
+        add("City Park: next window light level", #selector(nextWindowLight), "w")
+        add("City Park: next lamp level", #selector(nextLamps), "l")
+        add("City Park: next density", #selector(nextDensity), "t")
         sceneItem.submenu = scene
         main.addItem(sceneItem)
         NSApp.mainMenu = main

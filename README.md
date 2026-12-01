@@ -72,7 +72,7 @@ The view from an upper floor of the terminal, out across a wet, floodlit apron.
 - Beyond the taxiway, jets take off and land on the runway every half a minute or so. Further away are the control tower with its glowing cab, hangars, some with their doors open, and the lights of the town.
 - The airframes are solid, so they hide whatever lights are behind them. Each run picks a new viewpoint, new aircraft and liveries, a new layout of masts and vehicles and new clouds.
 
-### Trees.
+### City Park.
 The edge of town: a park at night, its trees swaying as gusts roll through, with the lights beyond them out of focus.
 
 - Every tree is grown as a branching skeleton, and each limb is a spring that the gusts push against. Trunks lean a little, boughs rock, twigs whip about and settle again in the lulls. Some trees fork low into a spreading crown, others keep one strong stem, and on some the outer limbs sag.
@@ -113,11 +113,11 @@ The edge of town: a park at night, its trees swaying as gusts roll through, with
 1. Open `rain.xcodeproj` in Xcode and build (⌘B).
 2. **Product → Show Build Folder in Finder**, then double-click `Rain.saver`.
 3. Choose **Rain** in **System Settings → Screen Saver**.
-4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport or Trees) and turn on **Heavy rain** or **Show clock**. With Trees chosen, the season and its sliders appear in the same sheet. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page.
+4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport or City Park) and turn on **Heavy rain** or **Show clock**. With City Park chosen, the season and its sliders appear in the same sheet. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
-To try changes without reinstalling, run `tools/preview.sh`. It builds the saver and runs it in an ordinary window, with keys to switch scenes and to step through the Trees settings.
+To try changes without reinstalling, run `tools/preview.sh`. It builds the saver and runs it in an ordinary window, with keys to switch scenes and to step through the City Park settings.
 
 ## Your own street
 
@@ -154,9 +154,9 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats
 | `TowersWorld.swift` | Skyscrapers |
 | `LandingWorld.swift` | Landing |
 | `AirportWorld.swift` | Airport |
-| `TreeField.swift` | Trees: wind, motion and drawing |
-| `TreeGrowth.swift` | Trees: how the scene is laid out and its trees are grown |
-| `Settings.swift` | The Trees scene's season, lighting and density |
+| `TreeField.swift` | City Park: wind, motion and drawing of the trees |
+| `TreeGrowth.swift` | City Park: how the scene is laid out and its trees are grown |
+| `Settings.swift` | The City Park scene's season, lighting and density |
 | `NeonClock.swift` | The neon clock sign and its flicker |
 | `RainOptions.swift` | Settings, the Options sheet and its translations |
 | `Shaders.metal` | Everything you actually see |

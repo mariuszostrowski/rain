@@ -24,7 +24,7 @@ enum RainScene: String, CaseIterable {
         case .towers: return RainStrings.towers
         case .landing: return RainStrings.landing
         case .airport: return RainStrings.airport
-        case .trees:  return RainStrings.trees
+        case .trees:  return RainStrings.cityPark
         }
     }
 
