@@ -2,7 +2,8 @@
 //  TreeField.swift
 //  rain
 //
-//  Trees close to the window on a rainy day, swaying in the breeze.
+//  Trees close to the window on a rainy night, swaying in the breeze, with the
+//  lamps of the park and the lights of a road beyond it out of focus behind them.
 //  Every tree is a branching skeleton. Each limb is a damped spring that the
 //  gusts push against, so heavy wood leans and rocks slowly while the twigs
 //  whip about. The trees near the glass carry individual leaves, oval on some
@@ -65,6 +66,16 @@ final class TreeField: SceneWorld {
         var start = SIMD2<Float>(0, 0)
         var end = SIMD2<Float>(0, 0)
         var glow = SIMD3<Float>(0, 0, 0)    // lamp and window light on the bark, where it stands at rest
+        var glowSide: Float = 0             // which side of the limb that light falls on (-1…1), and how much of its colour it is
+        var bow = SIMD2<Float>(0, 0)        // sideways bend over the length: a bow, and an S, as shares of the length
+        var pieces = 1                      // drawn as this many straight strokes along the bend
+
+        /// A point `t` of the way along the limb (0 its base, 1 its end), following its bend.
+        func point(_ t: Float) -> SIMD2<Float> {
+            let across = SIMD2(-dir.y, dir.x)
+            let side = bow.x * sin(Float.pi * t) + bow.y * sin(2 * Float.pi * t)
+            return start + dir * (length * t) + across * (length * side)
+        }
     }
 
     struct Leaf {
@@ -114,6 +125,32 @@ final class TreeField: SceneWorld {
         var head: SIMD2<Float>, foot: SIMD2<Float>
         var color: SIMD3<Float>
         var power: Float
+        var size: Float = 1         // of its out-of-focus disc, relative to `bokehRadius`
+        var seed: Float = 0
+    }
+
+    /// A light far beyond the trees, seen through them as an out-of-focus disc, as the
+    /// lights of the street scene are: a lamp along the road behind the park, or a window.
+    struct FarLight {
+        var p: SIMD2<Float>
+        var radius: Float
+        var color: SIMD3<Float>
+        var power: Float
+        var seed: Float
+        var reflected = false       // a lamp standing on the wet road
+        // windows: switched on and off now and then, a few flicker with a television
+        var level: Float = 1, target: Float = 1, timer: Float = 0
+        var screen = false
+    }
+
+    /// A car on the road beyond the park: a headlight and a tail light, passing behind the trunks.
+    struct Car {
+        var x: Float
+        var speed: Float            // signed: across the view
+        var length: Float           // between its front and rear lights
+        var head: SIMD3<Float>
+        var power: Float
+        var seed: Float
     }
 
     /// Rain is only seen where it falls through lamplight.
@@ -149,6 +186,10 @@ final class TreeField: SceneWorld {
         var slender: Float          // oval leaves: half-width over length
         var leafA: SIMD3<Float>, leafB: SIMD3<Float>
         var bark: SIMD3<Float>
+        // Habit: how the tree is built
+        var stem: Int               // trunk sections below the first fork: how tall the bole is
+        var leader: Float           // 0 a spreading crown of equal limbs … 1 one strong central stem
+        var droop: Float            // how far the outer limbs sag under their own weight
     }
 
     /// How a tree is placed and how much of it is worth drawing.
@@ -182,7 +223,10 @@ final class TreeField: SceneWorld {
     private static let skyCool = SIMD3<Float>(0.300, 0.320, 0.345)
     private static let skyWarm = SIMD3<Float>(0.360, 0.320, 0.270)
     private static let windowGlow = SIMD3<Float>(1.0, 0.78, 0.50)   // as in Shaders.metal
-    private static let distantWindow = SIMD3<Float>(1.0, 0.72, 0.42)
+    // as the street scene's windows
+    static let windowColors: [SIMD3<Float>] = [
+        SIMD3(1.0, 0.72, 0.42), SIMD3(1.0, 0.84, 0.60), SIMD3(0.95, 0.62, 0.30), SIMD3(0.78, 0.86, 1.0)
+    ]
     static let barks: [SIMD3<Float>] = [
         SIMD3(0.040, 0.032, 0.026), SIMD3(0.055, 0.049, 0.044), SIMD3(0.030, 0.027, 0.025)
     ]
@@ -198,7 +242,11 @@ final class TreeField: SceneWorld {
     var streaks: [Streak] = []
     var downpour: [Streak] = []     // heavy rain: drops all across the view, lit by the sky; dx is their x
     var mist: [Mist] = []
-    var windows: [SIMD4<Float>] = []    // x, y, radius, brightness
+    var windows: [FarLight] = []        // houses beyond the road
+    var roadLamps: [FarLight] = []      // a row of street lamps along the road behind the park
+    var cars: [Car] = []
+    var nextCar: Float = 0
+    var carInterval: ClosedRange<Float> = 4...14
     var lampLayer = 0                   // lamps are drawn before this tree
     private var out: UnsafeMutablePointer<GPUSprite>?   // where write() is emitting to
     private var outCount = 0
@@ -213,6 +261,9 @@ final class TreeField: SceneWorld {
     var daylight: Float = 1
     var softness: Float = 0.004
     var nearLightX: Float = 0
+    var bokehRadius: Float = 0.025      // a distant light out of focus, as a fraction of the height
+    var road: Float = 0.65              // where the road beyond the park meets the trunks of the far row
+    var walk: Float = 0.75              // the wet path the lamps stand along
     var windDir: Float = 1
     var windPhase = SIMD3<Float>(0, 0, 0)
 
@@ -232,8 +283,8 @@ final class TreeField: SceneWorld {
         second.w = settings.windowLight
         return (first, second, SIMD4(c.x, c.y, c.z, 0))
     }
-    /// autumn, daylight, wind direction, unused — passed to the shaders as `U.n`.
-    var treeParams: SIMD4<Float> { SIMD4(autumn ? 1 : 0, daylight, windDir, 0) }
+    /// autumn, daylight, wind direction, the wet path — passed to the shaders as `U.n`.
+    var treeParams: SIMD4<Float> { SIMD4(autumn ? 1 : 0, daylight, windDir, walk) }
     /// The clock is not in that corner among trees: it is a reflection low in the pane.
     var keepClockCornerClear = false
     /// A downpour in the lamplight (see emitRain).
@@ -253,6 +304,7 @@ final class TreeField: SceneWorld {
         time += dt
         for t in trees.indices { sway(&trees[t], dt: dt) }
         updateFalling(dt: dt)
+        updateLights(dt: dt)
     }
 
     /// The highlights, for the bokeh pass. They ride on the twigs and come and go as
@@ -264,7 +316,7 @@ final class TreeField: SceneWorld {
             let w = min(node.wind, 1.5)
             var flicker = 0.5 + 0.5 * sin(time * g.rate * (0.6 + 0.8 * w) + g.phase)
             flicker *= 0.6 + 0.4 * sin(time * g.rate * 2.7 + g.phase * 1.9)
-            let intensity = g.power * daylight * flicker * flicker * 2.2
+            let intensity = g.power * flicker * flicker * 2.2
             guard intensity > 0.004 else { continue }
             let c = node.end + g.offset
             p[n] = GPUBokeh(a: SIMD4(c.x, c.y, g.radius, intensity),
@@ -312,7 +364,7 @@ final class TreeField: SceneWorld {
     func lamplight(at p: SIMD2<Float>) -> SIMD3<Float> {
         var sum = SIMD3<Float>(0, 0, 0)
         for lamp in lamps {
-            let d = (p - lamp.head) / 0.14
+            let d = (p - lamp.head) / 0.19
             let f = 1 / (1 + simd_dot(d, d))
             sum += lamp.color * (lamp.power * f * f)
         }
@@ -333,7 +385,9 @@ final class TreeField: SceneWorld {
     func lit(_ color: SIMD3<Float>, at p: SIMD2<Float>, gain: Float, nearness: Float) -> SIMD3<Float> {
         let peak = max(max(color.x, color.y), max(color.z, 1e-4))
         let light = lamplight(at: p) * gain + windowLight(at: p, nearness: nearness) * 0.08
-        return color + (color / peak) * light
+        // strongly lit, a leaf's colour pales a little towards that of the light
+        let hue = color / peak
+        return color + (hue * 0.8 + SIMD3(repeating: 0.2 * (hue.x + hue.y + hue.z) / 3)) * light
     }
 
     // MARK: - Helpers
@@ -363,7 +417,7 @@ final class TreeField: SceneWorld {
                 var parentAngle: Float = 0
                 if n.parent >= 0 {
                     let p = nodes[n.parent]
-                    origin = p.start + (p.end - p.start) * n.attach
+                    origin = p.point(n.attach)
                     parentAngle = p.angle
                 }
                 let restAngle = parentAngle + n.restAngle
@@ -395,6 +449,37 @@ final class TreeField: SceneWorld {
                            rate: rng.range(1.5, 3.5), phase: rng.range(0, 6.283),
                            color: c * rng.range(0.6, 1.1) * daylight,
                            palmate: rng.chance(0.5))
+    }
+
+    /// Windows going on and off, and the traffic on the road beyond the park.
+    private func updateLights(dt: Float) {
+        for i in windows.indices {
+            var w = windows[i]
+            w.timer -= dt
+            if w.timer <= 0 {
+                w.target = w.target > 0.5 ? 0 : 1
+                w.timer = rng.range(30, 200)
+            }
+            w.level += (w.target - w.level) * min(1, dt * 3)
+            windows[i] = w
+        }
+
+        nextCar -= dt
+        if nextCar <= 0 {
+            cars.append(newCar())
+            nextCar = rng.range(carInterval.lowerBound, carInterval.upperBound)
+        }
+        for i in cars.indices { cars[i].x += cars[i].speed * dt }
+        cars.removeAll { $0.x < -0.3 || $0.x > aspect + 0.3 }
+    }
+
+    func newCar(anywhere: Bool = false) -> Car {
+        let right = rng.chance(0.5)
+        let warm = SIMD3<Float>(1.0, 0.88, 0.70), led = SIMD3<Float>(0.86, 0.92, 1.0)
+        let x = anywhere ? rng.range(0, aspect) : (right ? -0.25 : aspect + 0.25)
+        return Car(x: x, speed: (right ? 1 : -1) * rng.range(0.05, 0.09),
+                   length: rng.range(0.020, 0.030), head: rng.chance(0.5) ? warm : led,
+                   power: rng.range(0.8, 1.2), seed: rng.unit())
     }
 
     private func updateFalling(dt: Float) {
@@ -433,13 +518,13 @@ final class TreeField: SceneWorld {
                 var a = n.angle + leaf.turn
                 a += sin(downwind - a) * min(0.55, 0.45 * w)
                 a += (0.05 + 0.34 * w) * sin(f) + 0.12 * w * sin(f * 2.3 + 1.0)
-                let stalk = n.start + n.dir * leaf.along
+                let stalk = n.point(leaf.along / n.length)
                 push(GPUSprite(stalk, stalk + direction(a) * leaf.length, r0: leaf.radius, r1: leaf.radius,
                                soft: tree.softness, opacity: 0.96, color: color, parallax: tree.parallax,
                                kind: tree.leafKind, seed: leaf.phase))
             } else {
                 let across = SIMD2(-n.dir.y, n.dir.x)
-                var centre = n.start + n.dir * leaf.along + across * leaf.across
+                var centre = n.point(leaf.along / n.length) + across * leaf.across
                 centre += SIMD2(sin(f), cos(f * 1.31)) * leaf.radius * 0.4 * min(w, 1.2)
                 let axis = n.dir * leaf.axis.x + across * leaf.axis.y
                 push(GPUSprite(centre - axis, centre + axis, r0: leaf.radius, r1: leaf.radius * 0.8,
@@ -454,25 +539,68 @@ final class TreeField: SceneWorld {
         for (i, n) in tree.nodes.enumerated() {
             let opacity = min(1, n.r0 / thin)
             guard opacity > 0.1 else { continue }
-            push(GPUSprite(n.start, n.end, r0: max(n.r0, thin), r1: max(n.r1, thin), soft: tree.softness,
-                           opacity: opacity, color: tree.bark + n.glow, parallax: tree.parallax,
-                           kind: Self.barkKind, seed: tree.seed, foot: i == 0 && tree.rooted))
+            let color = tree.bark + n.glow
+            guard n.pieces > 1 else {
+                push(GPUSprite(n.start, n.end, r0: max(n.r0, thin), r1: max(n.r1, thin), soft: tree.softness,
+                               opacity: opacity, color: color, parallax: tree.parallax,
+                               kind: Self.barkKind, seed: tree.seed, foot: i == 0 && tree.rooted, extra: n.glowSide))
+                continue
+            }
+            // along the bend, piece by piece; the rounded ends overlap at the joints
+            var a = n.start
+            for k in 1...n.pieces {
+                let t = Float(k) / Float(n.pieces)
+                let b = k == n.pieces ? n.end : n.point(t)
+                let t0 = Float(k - 1) / Float(n.pieces)
+                push(GPUSprite(a, b, r0: max(n.r0 + (n.r1 - n.r0) * t0, thin), r1: max(n.r0 + (n.r1 - n.r0) * t, thin),
+                               soft: tree.softness, opacity: opacity, color: color, parallax: tree.parallax,
+                               kind: Self.barkKind, seed: tree.seed + Float(k) * 0.13, extra: n.glowSide))
+                a = b
+            }
         }
     }
 
     /// A light, added to what is behind it: a disc with a soft rim, or a glow that fades outwards.
     private func pushLight(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, radius: Float, rim: Float = 0,
-                           color: SIMD3<Float>, parallax: Float, disc: Bool = false) {
+                           color: SIMD3<Float>, parallax: Float, disc: Bool = false, aperture: Float = 0) {
         push(GPUSprite(p0, p1, r0: radius, r1: radius, soft: rim, color: color, parallax: parallax,
-                       kind: Self.lightKind, seed: disc ? 1 : 0))
+                       kind: Self.lightKind, seed: disc ? 1 : 0, extra: aperture))
     }
 
-    /// Lit windows of houses beyond the trees: small discs low on the horizon.
-    private func emitWindows() {
-        for w in windows {
-            let p = SIMD2(w.x, w.y)
-            pushLight(p, p, radius: w.z, rim: w.z * 0.35, color: Self.distantWindow * (w.w * 0.5 * daylight),
-                      parallax: 0, disc: true)
+    /// An out-of-focus light: a disc shaped by the lens's aperture, as in the street scene,
+    /// with a faint glow around it in the wet air.
+    private func pushBokeh(_ p: SIMD2<Float>, radius: Float, color: SIMD3<Float>, seed: Float, parallax: Float = 0) {
+        pushLight(p, p, radius: radius * 2.6, color: color * 0.035, parallax: parallax)
+        pushLight(p, p, radius: radius, rim: radius * 0.05, color: color, parallax: parallax, disc: true, aperture: seed)
+    }
+
+    /// What lies beyond the park, drawn before any tree so that the trunks and the crowns
+    /// pass in front of it: lit windows of houses, a row of street lamps along a road, mirrored
+    /// in its wet surface, and now and then a car going by.
+    private func emitBeyond() {
+        for w in windows where w.level > 0.01 {
+            var level = w.level
+            if w.screen { level *= 0.65 + 0.35 * sin(time * 3.1 + w.seed * 40) * sin(time * 1.3 + w.seed * 17) }
+            pushBokeh(w.p, radius: w.radius, color: w.color * (w.power * level), seed: w.seed)
+        }
+        for l in roadLamps where l.power > 0 {
+            pushBokeh(l.p, radius: l.radius, color: l.color * l.power, seed: l.seed)
+            if l.reflected {
+                // drawn out into a streak by the wet asphalt
+                let mirror = SIMD2(l.p.x, road + (road - l.p.y) * 0.5)
+                pushLight(mirror, mirror + SIMD2(0, 0.05), radius: l.radius * 0.55,
+                          color: l.color * (l.power * 0.16), parallax: 0)
+            }
+        }
+        let tail = SIMD3<Float>(1.0, 0.05, 0.03)
+        for c in cars {
+            let dir: Float = c.speed > 0 ? 1 : -1
+            let y = road - bokehRadius * 0.15
+            // seen from the side: the headlights' glare runs ahead along the road
+            let front = SIMD2(c.x + dir * c.length * 0.5, y), rear = SIMD2(c.x - dir * c.length * 0.5, y)
+            pushLight(front, front + SIMD2(dir * 0.10, 0), radius: bokehRadius * 1.3, color: c.head * (c.power * 0.05), parallax: 0)
+            pushBokeh(front, radius: bokehRadius * 0.85, color: c.head * (c.power * 0.55), seed: c.seed)
+            pushBokeh(rear, radius: bokehRadius * 0.8, color: tail * (c.power * 0.45), seed: c.seed + 0.37)
         }
     }
 
@@ -485,9 +613,11 @@ final class TreeField: SceneWorld {
                            color: SIMD3(0.006, 0.006, 0.007), parallax: far, kind: Self.clumpKind))
             guard lamp.power > 0 else { continue }
             let c = lamp.color * lamp.power
-            pushLight(lamp.head, lamp.head, radius: 0.24, color: c * 0.030, parallax: far)
-            pushLight(lamp.head, lamp.head, radius: 0.075, color: c * 0.12, parallax: far)
-            pushLight(lamp.head, lamp.head, radius: 0.014, rim: 0.005, color: c * 2.4, parallax: far, disc: true)
+            pushLight(lamp.head, lamp.head, radius: 0.30, color: c * 0.040, parallax: far)
+            pushLight(lamp.head, lamp.head, radius: 0.10, color: c * 0.10, parallax: far)
+            let r = bokehRadius * lamp.size
+            pushLight(lamp.head, lamp.head, radius: r, rim: r * 0.05, color: c * 1.15, parallax: far,
+                      disc: true, aperture: lamp.seed)
         }
     }
 
@@ -548,13 +678,13 @@ final class TreeField: SceneWorld {
             let half = SIMD2(cos(s * 1.7), sin(s * 1.7)) * f.length * 0.5
             let width = f.length * (f.palmate ? Self.palmateSpan : 0.3)
             push(GPUSprite(f.p - half, f.p + half, r0: width, r1: width, soft: softness, opacity: 0.92,
-                           color: f.color, parallax: 1,
+                           color: lit(f.color, at: f.p, gain: 0.35, nearness: 1), parallax: 1,
                            kind: f.palmate ? Self.palmateLeafKind : Self.ovalLeafKind, seed: f.phase))
         }
     }
 
     private func emitAll() {
-        emitWindows()
+        emitBeyond()
         for (t, tree) in trees.enumerated() {
             if t == lampLayer {
                 emitMist()
@@ -575,10 +705,10 @@ final class TreeField: SceneWorld {
 extension GPUSprite {
     /// A capsule from `p0` to `p1`; for leaves, from the stalk to the tip.
     init(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, r0: Float, r1: Float, soft: Float, opacity: Float = 1,
-         color: SIMD3<Float>, parallax: Float, kind: Float, seed: Float = 0, foot: Bool = false) {
+         color: SIMD3<Float>, parallax: Float, kind: Float, seed: Float = 0, foot: Bool = false, extra: Float = 0) {
         self.init(a: SIMD4(p0.x, p0.y, p1.x, p1.y),
                   b: SIMD4(r0, r1, soft, opacity),
                   c: SIMD4(color.x, color.y, color.z, parallax),
-                  d: SIMD4(kind, seed, foot ? 1 : 0, 0))
+                  d: SIMD4(kind, seed, foot ? 1 : 0, extra))
     }
 }

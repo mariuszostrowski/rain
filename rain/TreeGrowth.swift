@@ -22,14 +22,21 @@ extension TreeField {
         downpour.removeAll()
         mist.removeAll()
         windows.removeAll()
+        roadLamps.removeAll()
+        cars.removeAll()
 
         horizon = rng.range(0.60, 0.70)
         tint = rng.chance(0.35) ? rng.range(0.5, 1.0) : rng.range(0.0, 0.25)
         backdropSeed = rng.range(0, 100)
-        daylight = rng.range(0.15, 0.195) * (autumn ? 0.84 : 1)   // bright leaves need less light
+        // Night, as in the city scenes: what is left in the sky is the glow of the town on the
+        // clouds, and the lamps do the rest
+        daylight = rng.range(0.085, 0.11) * (autumn ? 0.84 : 1)   // bright leaves need less light
         daylight *= settings.daylight
         nearLightX = aspect * rng.range(0.25, 0.75)
         softness = rng.range(0.0040, 0.0054)
+        bokehRadius = rng.range(0.021, 0.028)
+        road = horizon + rng.range(0.008, 0.016)
+        walk = horizon + rng.range(0.10, 0.14)
         windDir = rng.chance(0.5) ? 1 : -1
         windPhase = SIMD3(rng.range(0, 6.283), rng.range(0, 6.283), rng.range(0, 6.283))
         // crowded crowns hide one another, so each tree gets by with fewer leaves
@@ -69,11 +76,12 @@ extension TreeField {
             gaps.append(gap.middle + rng.range(-0.25, 0.25) * gap.width)
         }
         let warm = rng.chance(0.6) ? SIMD3<Float>(1.0, 0.60, 0.26) : SIMD3<Float>(1.0, 0.80, 0.56)
-        for _ in 0..<min(gaps.count, 1 + (rng.chance(0.5) ? 1 : 0)) {
+        for _ in 0..<min(gaps.count, 1 + (rng.chance(0.7) ? 1 : 0)) {
             let x = gaps.remove(at: Int(rng.unit() * Float(gaps.count)) % gaps.count)
-            let foot = SIMD2(x, horizon + rng.range(0.09, 0.15))
+            let foot = SIMD2(x, walk + rng.range(-0.004, 0.004))
             lamps.append(Lamp(head: foot - SIMD2(0, rng.range(0.27, 0.34)), foot: foot,
-                              color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2) * settings.lamps))
+                              color: warm * rng.range(0.9, 1.05), power: rng.range(0.8, 1.2) * settings.lamps,
+                              size: rng.range(1.0, 1.2), seed: rng.unit()))
         }
         for i in lamps.indices where lamps[i].power > 0 {
             for _ in 0..<Int(260 * detail) * Self.heavyRainDrops {      // most are kept for heavy rain
@@ -102,11 +110,40 @@ extension TreeField {
                              opacity: low ? rng.range(0.16, 0.28) : rng.range(0.08, 0.17),
                              drift: rng.range(0.004, 0.012)))
         }
-        // and a few windows of houses beyond the trees
-        for _ in 0..<Int(rng.range(2, 6.99)) {
-            windows.append(SIMD4(rng.range(0, aspect), horizon - rng.range(0.004, 0.035),
-                                 rng.range(0.006, 0.010), rng.range(0.35, 1.0)))
+        // Beyond the park a road runs along the far side, lit by a row of street lamps,
+        // sodium or white, and mirrored in the wet asphalt. Houses stand behind it.
+        let sodium = rng.chance(0.3 + 0.6 * tint)
+        let roadColor = sodium ? SIMD3<Float>(1.0, 0.52, 0.16) : SIMD3<Float>(0.82, 0.90, 1.0)
+        // The road bends away a little, so the lamps on one side are further off: lower,
+        // closer together and dimmer. Now and then one is out.
+        let spacing = rng.range(0.15, 0.24)
+        let bend = rng.range(-1, 1)
+        var lx = rng.range(-0.05, spacing)
+        while lx < aspect + 0.05 {
+            let far = 0.5 + 0.5 * bend * (lx / aspect * 2 - 1)        // 0 near … 1 far
+            if rng.chance(0.85) {
+                roadLamps.append(FarLight(p: SIMD2(lx + rng.range(-0.012, 0.012), road - (0.052 - 0.020 * far)),
+                                          radius: bokehRadius * rng.range(0.80, 0.95) * (1 - 0.15 * far),
+                                          color: roadColor * rng.range(0.85, 1.05),
+                                          power: rng.range(0.13, 0.22) * (1 - 0.45 * far) * settings.lamps,
+                                          seed: rng.unit(), reflected: true))
+            }
+            lx += spacing * rng.range(0.75, 1.25) * (1 - 0.35 * far)
         }
+        for _ in 0..<Int(rng.range(5, 11.99) * aspect / 1.6) {
+            let on = rng.chance(0.7)
+            let screen = rng.chance(0.12)
+            let color = screen ? SIMD3<Float>(0.55, 0.68, 1.0)
+                : Self.windowColors[Int(rng.unit() * Float(Self.windowColors.count)) % Self.windowColors.count]
+            windows.append(FarLight(p: SIMD2(rng.range(0, aspect), road - rng.range(0.04, 0.13)),
+                                    radius: bokehRadius * rng.range(0.6, 0.85), color: color,
+                                    power: rng.range(0.10, 0.28), seed: rng.unit(),
+                                    level: on ? 1 : 0, target: on ? 1 : 0, timer: rng.range(10, 200), screen: screen))
+        }
+        let busy = rng.range(3, 12)
+        carInterval = (busy * 0.5)...(busy * 1.8)
+        nextCar = rng.range(0, busy)
+        for _ in 0..<Int(rng.range(0, 2.99)) { cars.append(newCar(anywhere: true)) }
 
         // A row in the distance, hazy and too far away to show single leaves
         var x = rng.range(-0.10, 0.10)
@@ -156,8 +193,9 @@ extension TreeField {
         // If all of this is more than the sprite buffer holds, every crown gives up the
         // same share of its foliage, so that nothing in front goes missing.
         let foliage = trees.reduce(0) { $0 + $1.leaves.count }
-        let rest = trees.reduce(0) { $0 + $1.nodes.count + $1.litter.count + $1.apron.count }
-                 + streaks.count + downpour.count + falling.count + mist.count + windows.count + lamps.count * 4
+        let rest = trees.reduce(0) { $0 + $1.nodes.reduce(0) { $0 + $1.pieces } + $1.litter.count + $1.apron.count }
+                 + streaks.count + downpour.count + falling.count + mist.count + lamps.count * 4
+                 + (windows.count + roadLamps.count) * 3 + 64
         if foliage + rest > Self.maxSprites {
             let keep = Float(max(Self.maxSprites - rest, 0)) / Float(foliage)
             for t in trees.indices {
@@ -172,23 +210,33 @@ extension TreeField {
             }
         }
 
-        // Highlights in the crowns: sky showing through, cool, or light caught by a leaf
-        let sky = hazeColor / max(daylight, 1e-3)
+        // Highlights in the crowns: wet leaves catching a lamp, which wink as the wind turns
+        // them, and, faint, a chink of glowing sky between the leaves. Most are where the
+        // lamplight is strong.
+        let sky = skyGlow * 0.5
         let disc = rng.range(0.020, 0.030)
         for t in trees.indices {
             let tree = trees[t]
             let near = tree.parallax > 0.3
             let twigs = tree.leaves.indices.filter { tree.leaves[$0].length > 0 || !near }
             guard !twigs.isEmpty else { continue }
-            for _ in 0..<Int((near ? 34 : 5) * max(detail, 0.6)) {
+            var placed = 0, tries = 0
+            let wanted = Int((near ? 24 : 5) * max(detail, 0.6))
+            while placed < wanted && tries < wanted * 12 {
+                tries += 1
                 let leaf = tree.leaves[twigs[Int(rng.unit() * Float(twigs.count)) % twigs.count]]
-                let lit = rng.chance(0.55)
-                let hue = leaf.color / max(max(leaf.color.x, leaf.color.y), max(leaf.color.z, 1e-4))
+                let at = tree.nodes[leaf.node].end
+                let light = lamplight(at: at)
+                let strength = max(light.x, max(light.y, light.z))
+                let lamp = rng.chance(min(1, strength * 3))
+                guard lamp || rng.chance(0.03) else { continue }
+                placed += 1
                 glints.append(Glint(tree: t, node: leaf.node,
                                     offset: SIMD2(rng.range(-1, 1), rng.range(-1, 1)) * disc,
-                                    radius: disc * (near ? rng.range(0.7, 1.25) : rng.range(0.35, 0.55)),
-                                    power: (near ? 1 : 0.45) * rng.range(0.05, 0.14),
-                                    color: lit ? hue : sky,
+                                    radius: disc * (near ? rng.range(0.40, 0.75) : rng.range(0.30, 0.45)),
+                                    power: (near ? 1 : 0.45) * (lamp ? min(strength, 1.2) * rng.range(0.10, 0.22)
+                                                                     : rng.range(0.02, 0.05)),
+                                    color: lamp ? light / max(strength, 1e-4) : sky,
                                     rate: rng.range(0.5, 1.6), phase: rng.range(0, 6.283), seed: rng.unit()))
             }
         }
@@ -205,14 +253,16 @@ extension TreeField {
         let palette = autumn ? Self.autumnLeaves : Self.summerLeaves
         let a = palette[Int(rng.unit() * Float(palette.count)) % palette.count]
         let b = palette[Int(rng.unit() * Float(palette.count)) % palette.count]
-        return Species(spread: rng.range(0.42, 0.80),
+        let leader = rng.unit()
+        return Species(spread: rng.range(0.42, 0.80) - 0.18 * leader,
                        lengthRatio: rng.range(0.74, 0.82),
                        lean: rng.range(-0.09, 0.09),
                        density: autumn ? rng.range(0.40, 1.0) : 1,
                        palmate: palmate ?? rng.chance(0.5),
                        slender: rng.range(0.24, 0.36),
                        leafA: a, leafB: b,
-                       bark: Self.barks[Int(rng.unit() * Float(Self.barks.count)) % Self.barks.count])
+                       bark: Self.barks[Int(rng.unit() * Float(Self.barks.count)) % Self.barks.count],
+                       stem: 1 + Int(rng.unit() * 3.99), leader: leader, droop: rng.range(0, 0.20))
     }
 
     private func makeTree(base: SIMD2<Float>, _ style: Style) -> Tree {
@@ -231,8 +281,11 @@ extension TreeField {
             var stem: Int   // trunk sections still to come before the first fork
         }
         let start = style.startAngle ?? sp.lean
+        // the bole forks low on some trees and high on others; a bough reaching in from
+        // outside the frame keeps the proportions it always had
+        let stem = style.rooted ? sp.stem : 2
         var buds = [Bud(parent: -1, attach: 1, rel: start, absolute: start,
-                        length: size * 0.10, radius: style.trunkRadius, level: 0, stem: 2)]
+                        length: size * 0.10, radius: style.trunkRadius, level: 0, stem: stem)]
         var next = 0
         while next < buds.count {
             let b = buds[next]
@@ -246,6 +299,15 @@ extension TreeField {
                                    freq: rng.range(0.9, 1.6) * (1 + 0.45 * level),
                                    phase: rng.range(0, 6.283)))
             let index = tree.nodes.count - 1
+            // Wood is never quite straight: a long limb is drawn as a few pieces along a gentle
+            // bow with a little S in it, the bole less so. Twigs and the foot of the trunk stay
+            // single strokes.
+            let pieces = b.radius > 0.003 && b.parent >= 0 ? min(5, Int(b.length / 0.04) + 1) : 1
+            if pieces > 1 {
+                let bend: Float = b.stem > 0 || b.level == 0 ? 0.03 : min(0.05 + 0.02 * level, 0.11)
+                tree.nodes[index].pieces = pieces
+                tree.nodes[index].bow = SIMD2(rng.range(-bend, bend), rng.range(-0.45, 0.45) * bend)
+            }
 
             // the trunk rises in a few sections, never quite straight
             if b.stem > 0 {
@@ -257,8 +319,10 @@ extension TreeField {
             guard b.level < style.levels, buds.count < Self.maxNodes else { continue }
             let reach = b.level == 0 ? b.length * 3 : b.length
 
-            // the limb carries on, straightening towards the light
-            let rel = rng.range(-0.28, 0.28) - b.absolute * 0.18
+            // the limb carries on, straightening towards the light; on a tree with a strong
+            // leader the trunk keeps on straight up, and long outer limbs sag a little
+            let wander: Float = b.level == 0 ? 0.28 - 0.12 * sp.leader : 0.28
+            let rel = rng.range(-wander, wander) - b.absolute * (0.18 - sp.droop * min(level, 3) / 3)
             buds.append(Bud(parent: index, attach: 1, rel: rel, absolute: b.absolute + rel,
                             length: reach * sp.lengthRatio * rng.range(0.90, 1.08),
                             radius: tip, level: b.level + 1, stem: 0))
@@ -271,9 +335,11 @@ extension TreeField {
                 var rel = sign * sp.spread * rng.range(0.7, 1.25)
                 if abs(b.absolute + rel) > style.maxAngle { rel = -rel * 0.6 }
                 let radiusHere = b.radius + (tip - b.radius) * attach
+                // side limbs off a strong leader stay shorter and thinner than it
+                let lesser = b.level <= 1 ? 1 - 0.30 * sp.leader : 1
                 buds.append(Bud(parent: index, attach: attach, rel: rel, absolute: b.absolute + rel,
-                                length: reach * sp.lengthRatio * rng.range(0.70, 1.0),
-                                radius: radiusHere * rng.range(0.50, 0.70), level: b.level + 1, stem: 0))
+                                length: reach * sp.lengthRatio * rng.range(0.70, 1.0) * lesser,
+                                radius: radiusHere * rng.range(0.50, 0.70) * lesser, level: b.level + 1, stem: 0))
                 sign = -sign
             }
         }
@@ -281,7 +347,7 @@ extension TreeField {
         // Foliage on everything but the main limbs: wood no thicker than a limb is after
         // all but two of the forks.
         sway(&tree, dt: 0)
-        let twigLimit = style.trunkRadius * Self.stemTaper * Self.stemTaper
+        let twigLimit = style.trunkRadius * pow(Self.stemTaper, Float(stem))
                       * pow(Self.limbTaper, Float(style.levels - 2)) * 1.05
         let clumpScale = pow(size, 0.6)
         var rest: [SIMD2<Float>] = []
@@ -358,14 +424,27 @@ extension TreeField {
             let jitter = SIMD3(rng.range(0.88, 1.12), rng.range(0.92, 1.08), rng.range(0.85, 1.15))
             var c = tree.leaves[i].color * jitter
             if tree.leaves[i].length > 0, rng.chance(0.18) { c *= glowing }
-            let lamped = lit(c * light * daylight, at: rest[i], gain: 0.13 + 0.20 * tree.leaves[i].depth,
+            let lamped = lit(c * light * daylight, at: rest[i], gain: 0.09 + 0.14 * tree.leaves[i].depth,
                              nearness: style.parallax)
             tree.leaves[i].color = mix(lamped, fog, style.haze)
         }
         tree.sortFoliage()
+        // Wet bark shines where a lamp falls on it: a bright edge on the side towards the lamp.
+        let barkLevel = max(tree.bark.x, max(tree.bark.y, tree.bark.z))
         for i in tree.nodes.indices {
             let mid = (tree.nodes[i].start + tree.nodes[i].end) * 0.5
-            tree.nodes[i].glow = lamplight(at: mid) * 0.045 + windowLight(at: mid, nearness: style.parallax) * 0.015
+            let lamp = lamplight(at: mid) * 0.075
+            let glow = lamp + windowLight(at: mid, nearness: style.parallax) * 0.015
+            tree.nodes[i].glow = glow
+            // which side the strongest lamp is on, in the limb's own frame (across = −dir.y, dir.x)
+            var side: Float = 0
+            if let nearest = lamps.min(by: { simd_distance_squared($0.head, mid) < simd_distance_squared($1.head, mid) }) {
+                let to = nearest.head - mid
+                let across = SIMD2(-tree.nodes[i].dir.y, tree.nodes[i].dir.x)
+                side = simd_dot(to, across) >= 0 ? 1 : -1
+            }
+            let glowLevel = max(lamp.x, max(lamp.y, lamp.z))
+            tree.nodes[i].glowSide = side * min(0.98, glowLevel / max(glowLevel + barkLevel, 1e-5))
         }
 
         if style.rooted {

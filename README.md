@@ -73,11 +73,12 @@ The view from an upper floor of the terminal, out across a wet, floodlit apron.
 - The airframes are solid, so they hide whatever lights are behind them. Each run picks a new viewpoint, new aircraft and liveries, a new layout of masts and vehicles and new clouds.
 
 ### Trees.
-Away from the city: a stand of trees on a dark, wet evening, swaying as gusts roll through.
+The edge of town: a park at night, its trees swaying as gusts roll through, with the lights beyond them out of focus.
 
-- Every tree is grown as a branching skeleton, and each limb is a spring that the gusts push against. Trunks lean a little, boughs rock, twigs whip about and settle again in the lulls.
+- Every tree is grown as a branching skeleton, and each limb is a spring that the gusts push against. Trunks lean a little, boughs rock, twigs whip about and settle again in the lulls. Some trees fork low into a spreading crown, others keep one strong stem, and on some the outer limbs sag.
 - The trees by the window carry single leaves, oval on some and five-pointed like maple or sweetgum on others, that stream downwind in a gust and flash their paler undersides.
-- Lamps along a walk further back light the leaves around them, the mist and the rain falling through their glow. A few windows of distant houses show beyond the trees.
+- Lamps along a wet walk further back light the crowns from below, catch the wet bark on one side and shine in the rain falling through their glow, and the walk mirrors them.
+- Beyond the park a road runs past houses. Its street lamps, the lit windows and the cars going by show as soft discs through the trunks and leaves, like the lights in the city scenes.
 - Choose the **season**. In summer the trees are green and full. In autumn they turn gold, orange and red, some have already thinned out, leaves drift down, and what has fallen lies pooled around each trunk.
 - Four sliders set the **daylight** left in the sky, the brightness of the **lamps**, the **light from your own window** falling on what is close, and **how many trees** there are.
 - A neon sign would be out of place here, so the clock is one standing on a table in the room, seen as a soft, steady reflection low in the pane: amber in autumn, light green in summer.

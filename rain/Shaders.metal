@@ -316,6 +316,8 @@ float3 proceduralPark(float2 g, constant Uniforms& U) {
         float cloud = fbm(float2(g.x * 0.7 + t * 0.010 + sk, y * 1.6 - sk), 5);
         float rag = fbm(float2(g.x * 2.6 + t * 0.022 - sk, y * 5.0 + sk), 4);
         col *= 0.48 + 0.75 * smoothstep(0.25, 0.80, cloud * 0.75 + rag * 0.25);
+        // at night the town's glow on the clouds outshines the trees: they stand dark against it
+        col *= 1.6;
 
         // two ranks of distant woods, fading into the haze, their tops stirring in the wind
         float3 leaf = mix(float3(0.060, 0.125, 0.050), float3(0.300, 0.170, 0.055), autumn);
@@ -344,6 +346,25 @@ float3 proceduralPark(float2 g, constant Uniforms& U) {
         float2 wd = (g - float2(U.l0.w, 1.15)) / float2(0.75, 0.42);
         grass *= 1.0 + float3(1.0, 0.78, 0.50) * U.l1.w * 0.8 / (dim * pow(1.0 + dot(wd, wd), 2.0));
         float3 ground = mix(grass, glow * 0.55, 0.55 * exp(-gy * 7.0));
+
+        // the wet path the lamps stand along, seen at a shallow angle: dark, with the
+        // glow of the sky on it and each lamp mirrored as a broken, shimmering streak
+        float walk = U.n.w;
+        float wy = walk + 0.010 * sin(g.x * 0.9 + sk * 0.7) + 0.004 * sin(g.x * 2.7 + sk);
+        float halfW = 0.0065 + 0.0025 * (0.5 + 0.5 * sin(g.x * 2.1 + sk));
+        float onWalk = 1.0 - smoothstep(halfW * 0.75, halfW * 1.25, abs(y - wy));
+        if (onWalk > 0.0) {
+            float ripple = 0.55 + 0.9 * vnoise(float2(g.x * 160.0, y * 900.0 + t * 1.5));
+            float3 wet = float3(0.030, 0.030, 0.033) + glow * (0.28 + 0.2 * fbm(float2(g.x * 24.0, y * 160.0), 2));
+            float3 shine = float3(0.0);
+            for (int i = 0; i < 2; i++) {
+                float4 L = i == 0 ? U.l0 : U.l1;
+                float dx = (g.x - L.x) / 0.020;
+                shine += L.z * exp(-dx * dx) * (0.7 + 0.6 * exp(-dx * dx * 6.0));
+            }
+            wet += U.lc.rgb * shine * ripple * 0.9 / dim;
+            ground = mix(ground, wet, onWalk);
+        }
         col = mix(col, ground, onGround);
     }
     return col * light;
@@ -446,6 +467,17 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
 
 // ───────────────────────── trees ─────────────────────────
 
+// Distance to a rounded polygonal aperture (1.0 = edge).
+float apertureDist(float2 p, float blades, float rot, float roundness) {
+    float r = length(p);
+    float seg = 2.0 * M_PI_F / blades;
+    float a = atan2(p.y, p.x) + rot + 64.0 * M_PI_F;
+    float local = fmod(a, seg) - 0.5 * seg;
+    float poly = r * cos(0.5 * seg) / cos(local);
+    return mix(poly, r, roundness);
+}
+
+
 struct SpriteVOut {
     float4 position [[position]];
     float2 local;                 // along the axis from end 0, and across it
@@ -456,6 +488,7 @@ struct SpriteVOut {
     float kind [[flat]];          // 0 clump, 1 oval leaf, 2 bark, 3 palmate leaf, 4 light
     float seed [[flat]];          // leaves: a phase, 0…2π
     float foot [[flat]];          // 1 where a trunk meets the ground
+    float light [[flat]];         // bark: side and share of lamplight; lights: turn of the aperture
 };
 
 // Branches, leaves and clumps of foliage, drawn back to front.
@@ -488,6 +521,7 @@ vertex SpriteVOut spriteVertex(uint vid [[vertex_id]],
     o.kind = sp.d.x;
     o.seed = sp.d.y;
     o.foot = sp.d.z;
+    o.light = sp.d.w;
     return o;
 }
 
@@ -502,11 +536,22 @@ fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
     float d;
 
     if (kind > 3.5) {
-        // light, added to whatever is behind it: the disc of a lamp, or its glow in wet air
-        float rr = length(in.local - float2(t * in.length, 0.0)) / r;
-        float disc = (1.0 - smoothstep(1.0 - in.softness / r, 1.0 + in.softness / r, rr)) * (0.8 + 0.25 * rr * rr);
+        // light, added to whatever is behind it: a lamp or a window out of focus, a disc shaped
+        // by the aperture as in bokehFragment, or a glow in the wet air
+        float2 q = (in.local - float2(t * in.length, 0.0)) / r;
+        float rr = length(q);
+        if (seed > 0.5) {
+            float rot = in.light * 6.2831;
+            float dd = apertureDist(q, 7.0, rot, 0.65);
+            float edge = max(in.softness / r, 0.02);
+            float body = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, dd);
+            float rim = smoothstep(0.55, 0.97, dd) * 0.55;               // brighter outline
+            float rings = 1.0 + 0.035 * sin(dd * 38.0 + in.light * 20.0);
+            float dust = 0.93 + 0.07 * vnoise(q * 9.0 + in.light * 50.0);
+            return float4(col * body * (0.72 + rim) * rings * dust, 0.0);
+        }
         float halo = exp(-rr * rr * 3.5) * (1.0 - smoothstep(0.85, 1.0, rr));
-        return float4(col * (seed > 0.5 ? disc : halo), 0.0);
+        return float4(col * halo, 0.0);
     }
     if (kind > 2.5) {
         // a maple or sweetgum leaf: five pointed lobes fanning out from the top of the stalk
@@ -555,10 +600,16 @@ fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
                 d = max(abs(in.local.y) - r, sill - in.local.x);
             }
             if (d >= in.softness) return float4(0.0);   // outside the limb: skip the bark
-            // bark: a rounded limb lit from the sky, furrowed along its length, with patches of moss
+            // bark: a rounded limb lit from the sky, furrowed along its length, with patches of moss.
+            // Lamplight is part of the colour: it lands on the side facing the lamp, as a wet sheen
             float across = clamp(in.local.y / r, -1.0, 1.0);
             float round = sqrt(1.0 - across * across);
-            col *= (0.50 + 0.60 * round) * (1.0 + 0.30 * across);
+            float share = abs(in.light);
+            float facing = smoothstep(-0.3, 0.95, across * sign(in.light));
+            // the wet sheen is broken up by the furrows and runs of water down the bark
+            facing *= 0.35 + 0.9 * vnoise(float2(in.local.x * 90.0 + seed * 61.0, across * 1.5));
+            col = col * (1.0 - share) * (0.50 + 0.60 * round) * (1.0 + 0.30 * across)
+                + col * share * (0.10 + 1.9 * facing * facing);
             float2 q = float2(in.local.x * 70.0, in.local.y * 320.0) + seed * 91.0;
             col *= 0.55 + 0.9 * fbm(q, 3);
             float moss = smoothstep(0.52, 0.72, fbm(float2(in.local.x * 14.0, in.local.y * 40.0) + seed * 37.0, 3));
@@ -597,16 +648,6 @@ vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
     o.seed = b.b.w;
     o.catDir = (b.a.xy - float2(aspect * 0.5, 0.5)) / float2(aspect * 0.5, 0.5);
     return o;
-}
-
-// Distance to a rounded polygonal aperture (1.0 = edge).
-float apertureDist(float2 p, float blades, float rot, float roundness) {
-    float r = length(p);
-    float seg = 2.0 * M_PI_F / blades;
-    float a = atan2(p.y, p.x) + rot + 64.0 * M_PI_F;
-    float local = fmod(a, seg) - 0.5 * seg;
-    float poly = r * cos(0.5 * seg) / cos(local);
-    return mix(poly, r, roundness);
 }
 
 fragment float4 bokehFragment(BokehVOut in [[stage_in]]) {
