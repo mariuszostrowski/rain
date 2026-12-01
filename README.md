@@ -106,6 +106,21 @@ The view from an upper floor of the terminal, out across a wet, floodlit apron.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
+### Without Xcode (Command Line Tools only)
+
+If you only have the Command Line Tools (`xcode-select --install`), build from Terminal instead:
+
+```sh
+./build.sh            # builds build/Rain.saver (universal: Apple silicon + Intel)
+./build.sh install    # also copies it to ~/Library/Screen Savers
+```
+
+Then choose **Rain** in **System Settings → Screen Saver**. After reinstalling, run `killall legacyScreenSaver` so macOS loads the new build.
+
+Differences from an Xcode build:
+- The Command Line Tools have no Metal compiler, so `Shaders.metal` ships as source and is compiled when the screen saver starts. This adds a moment to startup.
+- The bundle is ad-hoc signed, which is fine on your own Mac. If macOS refuses to open it, right-click `Rain.saver` in Finder and choose **Open** once.
+
 ## Your own street
 
 By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing and Airport are always procedural.

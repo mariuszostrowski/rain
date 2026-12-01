@@ -125,8 +125,15 @@ final class RainRenderer {
         do {
             library = try device.makeDefaultLibrary(bundle: bundle)
         } catch {
-            NSLog("RainGlass: cannot load Metal library: \(error)")
-            return nil
+            // No precompiled default.metallib (e.g. built without Xcode's Metal
+            // toolchain): compile the shipped shader source at runtime instead.
+            guard let url = bundle.url(forResource: "Shaders", withExtension: "metal"),
+                  let source = try? String(contentsOf: url, encoding: .utf8),
+                  let compiled = try? device.makeLibrary(source: source, options: nil) else {
+                NSLog("RainGlass: cannot load Metal library: \(error)")
+                return nil
+            }
+            library = compiled
         }
 
         let sceneP, bokehP, shapeP, facadeP, drop, fog, composite: MTLRenderPipelineState
