@@ -8,6 +8,7 @@
 import ScreenSaver
 import QuartzCore
 import Metal
+import os
 
 @objc(RainView)
 final class RainView: ScreenSaverView {
@@ -227,6 +228,7 @@ final class RainView: ScreenSaverView {
     /// restarted host), handing the same window back silently shows nothing. The old one
     /// is dismissed first and the new one kept alive here until the next request.
     override var configureSheet: NSWindow? {
+        rainLog.debug("options sheet requested (previous still visible: \(Self.optionsSheet?.window.isVisible ?? false))")
         if #available(macOS 27, *) { return freshConfigureSheet() }
         Self.optionsSheet?.dismiss()
         let sheet = RainOptionsSheet()

@@ -197,21 +197,21 @@ float3 tokyoBackground(float2 g, float4 P) {
     return col * (1.0 - road * 0.3) + road * float3(0.004, 0.004, 0.007);
 }
 
-// Skyscrapers: a cool night sky with a steel-grey city glow and slow clouds.
-// Below the horizon there is only the dark gap between buildings (the facades
-// themselves fill the view).
+// Skyscrapers: a deep blue-black night sky, a narrow city glow low on the horizon
+// and faint clouds catching it. Below the horizon there is only the dark gap between
+// buildings (the facades themselves fill the view).
 float3 towersBackground(float2 g, float t, float4 P) {
     float hz = P.y;
     float y = g.y;
     float up = saturate((hz - y) / hz);
-    float3 col = float3(0.005, 0.008, 0.020) * (0.6 + 0.4 * up)
-               + float3(0.030, 0.036, 0.052) * exp(-abs(y - hz) * 5.0)
-               + float3(0.020, 0.013, 0.008) * exp(-abs(y - hz) * 18.0);
-    float clouds = smoothstep(0.45, 0.75, fbm(float2(g.x * 1.6 + 3.0 + t * 0.004, y * 5.0 + 1.0), 4))
-                 * exp(-max(hz - y, 0.0) * 4.0) * step(y, hz);
-    col += clouds * float3(0.022, 0.025, 0.034);
+    float3 col = float3(0.0015, 0.0025, 0.008) * (0.5 + 0.5 * up)
+               + float3(0.010, 0.014, 0.030) * exp(-abs(y - hz) * 9.0)
+               + float3(0.016, 0.009, 0.004) * exp(-abs(y - hz) * 30.0);
+    float clouds = smoothstep(0.5, 0.8, fbm(float2(g.x * 1.6 + 3.0 + t * 0.004, y * 5.0 + 1.0), 4))
+                 * exp(-max(hz - y, 0.0) * 6.0) * step(y, hz);
+    col += clouds * float3(0.010, 0.011, 0.018);
     float below = smoothstep(hz - 0.002, hz + 0.02, y);
-    return mix(col, float3(0.004, 0.005, 0.008) + float3(0.012, 0.014, 0.020) * exp(-(y - hz) * 12.0), below);
+    return mix(col, float3(0.0015, 0.002, 0.004) + float3(0.005, 0.006, 0.010) * exp(-(y - hz) * 16.0), below);
 }
 
 // Landing: low cloud lit from below by the city and the airfield, a dark, wet field.
@@ -746,14 +746,14 @@ float4 facadeColor(ShapeVOut in, float t) {
     float hw = hash12(float2(i.x * 3.1 + seed * 7.0 + epoch * 13.7, i.y * 1.3 + seed));
     float lit = litFloor ? step(hw, 0.92) : step(hw, pLit);
     float tint = hash12(float2(i.x + seed * 2.0, i.y * 2.3));
-    float3 col = (litFloor || tint < 0.35) ? float3(0.80, 0.90, 1.0)
-               : (tint > 0.93 ? float3(0.75, 1.0, 0.85) : float3(1.0, 0.76, 0.48));
+    float3 col = (litFloor || tint < 0.35) ? float3(0.78, 0.90, 1.0)
+               : (tint > 0.93 ? float3(0.70, 1.0, 0.82) : float3(1.0, 0.70, 0.38));
     float level = 0.55 + 0.45 * hash12(float2(i.x * 0.7 + 3.0, i.y * 0.9 + seed * 5.0));
-    float3 e = win * lit * level * col * bright;
+    float3 e = win * lit * level * col * bright * 1.35;
     if (crown > 0.5 && c.y > floors - 3.2) e += crownColor(crown) * bright * 0.9;
-    // dark glass catching a trace of the city glow, and a little distance haze
-    e += float3(0.010, 0.011, 0.016) * (1.0 - in.uv.y) * 0.25 * (1.0 - haze)
-       + float3(0.016, 0.018, 0.026) * haze * 0.35;
+    // near-black glass catching a trace of the city glow, and a little blue distance haze
+    e += float3(0.004, 0.005, 0.009) * (1.0 - in.uv.y) * 0.25 * (1.0 - haze)
+       + float3(0.006, 0.008, 0.016) * haze * 0.35;
     return float4(e, 1.0);
 }
 

@@ -1,1 +1,24 @@
 .DS_Store
+
+# Xcode: per-user state and build products
+xcuserdata/
+build/
+DerivedData/
+dist/
+
+# Release tooling stays on this Mac: the repository holds only the source code
+scripts/
+
+# Signing material and release secrets: never commit these
+*.p12
+*.p8
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+release.env
+
+# Built screen savers and release archives (they go to GitHub Releases / Gumroad, not into the repo)
+*.saver
+*.zip
+*.dmg
