@@ -20,11 +20,22 @@ struct Uniforms {
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 g; // neon clock region: x, y, width, height (glass units)
     float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
-    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic), shape-layer weights: sharp, soft, haze
+    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 City Park), shape-layer weights: sharp, soft, haze
+    float4 n; // trees: autumn, daylight, wind direction, the walk's height on screen
+    float4 l0; // trees: first lamp, foot x, foot y, power | x of the light by the window
+    float4 l1; // trees: second lamp | strength of the light by the window
+    float4 lc; // trees: colour of the lamps | padding around the clock's digits
 };
 struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
 struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
 struct ShapeInstance { float4 a; float4 b; float4 c; float4 d; }; // p0p1 | p2p3 | rgb, intensity | kind, width, pattern, reflection
+struct SpriteInstance { float4 a; float4 b; float4 c; float4 d; }; // a: x0, y0, x1, y1 | b: r0, r1, softness, opacity | c: rgb, parallax | d: kind, seed, foot of a trunk
+
+// Scene kinds that the shaders tell apart (see RainScene.shaderParams).
+inline bool isTraffic(float kind) { return kind > 5.5 && kind < 6.5; }
+inline bool isPark(float kind)    { return kind > 6.5; }
+
+constant float kGroundNear = 0.06;   // trees: perspective of the ground, 1 / depth at the bottom edge
 
 constant float2 kQuad[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };
 
@@ -237,6 +248,132 @@ float3 airportBackground(float2 g, float t, float4 P) {
     return mix(sky, ground, field);
 }
 
+// Grass: a few rows of blades are tested per pixel, nearer rows drawn over farther
+// ones. Rows are spaced evenly in log depth, so on screen they stay as far apart as the
+// blades are tall. Waves of wind roll across and each blade bends from the root.
+// `pixel` is the width of a pixel in glass units.
+float3 grassBlades(float3 soil, float3 grass, float2 g, float pixel, constant Uniforms& U) {
+    float aspect = U.a.x, t = U.a.y;
+    float horizon = U.e.y, sk = U.e.w;
+    float autumn = U.n.x, windDir = U.n.z;
+    float gy = (g.y - horizon) / (1.0 - horizon);
+    if (gy <= 0.0) return soil;
+    const float rowStep = 1.07, spacing = 0.022;
+    float z = 1.0 / (gy + kGroundNear);
+    float nearest = floor(log(z) / log(rowStep));
+    float3 col = soil;
+    for (int j = 0; j < 4; j++) {
+        float row = nearest - float(j);
+        float zr = pow(rowStep, row);
+        float scale = 1.0 / zr;                              // size on screen at this depth
+        float fade = smoothstep(0.10, 0.24, scale);          // too small to see further off
+        float xw = (g.x - aspect * 0.5) * zr;
+        float shift = hash12(float2(row, sk));
+        float cx = xw / spacing + shift;
+        float first = floor(cx) - (fract(cx) < 0.5 ? 1.0 : 0.0);
+        float aa = pixel * zr;
+        for (int i = 0; i < 2; i++) {
+            float cell = first + float(i);
+            float3 h = hash32(float2(cell, row * 7.0 + sk));
+            float height = 0.14 * scale * (0.55 + 0.9 * h.x);
+            float v = (scale - kGroundNear - gy) / height;          // 0 at the root, 1 at the tip
+            if (v <= 0.0 || v >= 1.0) continue;
+            float bx = (cell + 0.15 + 0.7 * h.y - shift) * spacing;
+            float gust = 0.5 + 0.5 * sin(t * 0.9 - windDir * bx * 1.1 + zr * 0.8 + sk);
+            float bend = windDir * (0.10 + 0.60 * gust * gust)
+                       + 0.10 * sin(t * 3.3 + h.z * 6.283) + (h.z - 0.5) * 0.5;
+            float tall = height * zr * (1.0 - horizon);
+            float w = 0.0035 * (1.0 - 0.85 * v);
+            float e = abs(xw - bx - bend * v * v * tall);
+            float cover = (1.0 - smoothstep(max(w, aa * 0.5) - aa * 0.5, max(w, aa * 0.5) + aa * 0.5, e))
+                        * min(1.0, w / (aa * 0.5)) * fade;
+            float3 blade = grass * (0.45 + 0.95 * v) * (0.75 + 0.5 * h.z);
+            blade = mix(blade, float3(0.150, 0.120, 0.045) * (0.5 + 0.7 * v), autumn * 0.6 * h.y);
+            col = mix(col, blade, cover);
+        }
+    }
+    return col;
+}
+
+// Lamplight lying on the ground around the foot of a lamp, seen at a shallow angle.
+float lampPool(float2 g, float4 lamp) {
+    float2 d = (g - lamp.xy - float2(0.0, 0.02)) / float2(0.22, 0.055);
+    return lamp.z / pow(1.0 + dot(d, d), 1.5);
+}
+
+// Trees: a dark overcast sky, distant woods and wet grass. The trees themselves are sprites.
+float3 proceduralPark(float2 g, constant Uniforms& U) {
+    float aspect = U.a.x, t = U.a.y;
+    float horizon = U.e.y, tint = U.e.z, sk = U.e.w;
+    float autumn = U.n.x, light = U.n.y;
+    float y = g.y;
+    float pixel = fwidth(g.x);                       // before any branch
+    float3 glow = mix(float3(0.300, 0.320, 0.345), float3(0.360, 0.320, 0.270), tint);
+    float onGround = smoothstep(horizon - 0.006, horizon + 0.006, y);
+    float3 col = float3(0.0);
+
+    if (onGround < 1.0) {
+        // sky: heavy cloud overhead, brightest just above the horizon
+        float3 zenith = mix(float3(0.085, 0.095, 0.115), float3(0.105, 0.098, 0.092), tint);
+        col = mix(zenith, glow, pow(saturate(y / horizon), 2.2));
+        // rain clouds: big dark bellies drifting slowly, ragged at the edges
+        float cloud = fbm(float2(g.x * 0.7 + t * 0.010 + sk, y * 1.6 - sk), 5);
+        float rag = fbm(float2(g.x * 2.6 + t * 0.022 - sk, y * 5.0 + sk), 4);
+        col *= 0.48 + 0.75 * smoothstep(0.25, 0.80, cloud * 0.75 + rag * 0.25);
+        // at night the town's glow on the clouds outshines the trees: they stand dark against it
+        col *= 1.6;
+
+        // two ranks of distant woods, fading into the haze, their tops stirring in the wind
+        float3 leaf = mix(float3(0.060, 0.125, 0.050), float3(0.300, 0.170, 0.055), autumn);
+        float sx = g.x + 0.004 * sin(t * 0.8 + g.x * 6.0);
+        float ridge1 = horizon - 0.035 - 0.085 * fbm(float2(sx * 2.6 + sk, 1.7), 4);
+        float3 woods1 = mix(leaf, glow * 0.9, 0.62) * (0.8 + 0.4 * fbm(g * float2(9.0, 6.0) + sk, 3));
+        col = mix(col, woods1, smoothstep(ridge1 - 0.012, ridge1 + 0.012, y));
+        float ridge2 = horizon - 0.008 - 0.050 * fbm(float2(sx * 4.3 + sk + 20.0, 5.1), 4);
+        float3 woods2 = mix(leaf, glow * 0.9, 0.36) * (0.75 + 0.5 * fbm(g * float2(13.0, 8.0) + sk + 9.0, 3));
+        col = mix(col, woods2, smoothstep(ridge2 - 0.010, ridge2 + 0.010, y));
+    }
+
+    if (onGround > 0.0) {
+        // ground: wet grass receding into the haze, duller in autumn.
+        // Fallen leaves are drawn as sprites, pooled under the trees they came from.
+        float gy = saturate((y - horizon) / (1.0 - horizon));
+        float2 gp = float2(g.x - aspect * 0.5, 1.0) / (gy + kGroundNear);
+        float3 grass = mix(float3(0.045, 0.085, 0.026), float3(0.070, 0.072, 0.028), autumn);
+        grass *= 0.55 + 0.9 * fbm(gp * float2(2.4, 1.1) + sk + 5.0, 4);
+        grass *= mix(1.0, 0.6, gy);
+        grass = grassBlades(grass * 0.55, grass * 1.25, g, pixel, U);
+        // lamplight and window light are given relative to the daylight they add to
+        float dim = max(light, 0.05);
+        grass *= 1.0 + U.lc.rgb * (lampPool(g, U.l0) + lampPool(g, U.l1)) * 3.0 / dim;
+        // light from the window we are looking through falls on the grass just outside
+        float2 wd = (g - float2(U.l0.w, 1.15)) / float2(0.75, 0.42);
+        grass *= 1.0 + float3(1.0, 0.78, 0.50) * U.l1.w * 0.8 / (dim * pow(1.0 + dot(wd, wd), 2.0));
+        float3 ground = mix(grass, glow * 0.55, 0.55 * exp(-gy * 7.0));
+
+        // the wet path the lamps stand along, seen at a shallow angle: dark, with the
+        // glow of the sky on it and each lamp mirrored as a broken, shimmering streak
+        float walk = U.n.w;
+        float wy = walk + 0.010 * sin(g.x * 0.9 + sk * 0.7) + 0.004 * sin(g.x * 2.7 + sk);
+        float halfW = 0.0065 + 0.0025 * (0.5 + 0.5 * sin(g.x * 2.1 + sk));
+        float onWalk = 1.0 - smoothstep(halfW * 0.75, halfW * 1.25, abs(y - wy));
+        if (onWalk > 0.0) {
+            float ripple = 0.55 + 0.9 * vnoise(float2(g.x * 160.0, y * 900.0 + t * 1.5));
+            float3 wet = float3(0.030, 0.030, 0.033) + glow * (0.28 + 0.2 * fbm(float2(g.x * 24.0, y * 160.0), 2));
+            float3 shine = float3(0.0);
+            for (int i = 0; i < 2; i++) {
+                float4 L = i == 0 ? U.l0 : U.l1;
+                float dx = (g.x - L.x) / 0.020;
+                shine += L.z * exp(-dx * dx) * (0.7 + 0.6 * exp(-dx * dx * 6.0));
+            }
+            wet += U.lc.rgb * shine * ripple * 0.9 / dim;
+            ground = mix(ground, wet, onWalk);
+        }
+        col = mix(col, ground, onGround);
+    }
+    return col * light;
+}
+
 // Traffic: a three-lane street seen from the driver's seat, and the same street behind us
 // in the rear-view mirror. Camera constants and mirror geometry must match TrafficWorld.swift.
 constant float kTrafficCamH = 1.15;
@@ -360,7 +497,7 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     // Traffic: the rear-view mirror shows the street behind us. It hangs inside the car,
     // so it stays put on screen; the composite picks this patch up as the mirror's glass.
     float2 gScreen = float2(in.uv.x * aspect, in.uv.y);
-    bool inMirror = kind > 5.5 && mirrorHousing(gScreen, aspect) < 0.006;
+    bool inMirror = isTraffic(kind) && mirrorHousing(gScreen, aspect) < 0.006;
     float3 col;
     if (inMirror) {
         float4 M = trafficMirror(aspect);
@@ -377,15 +514,17 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         col = landingBackground(g, t, U.e);
     } else if (kind < 5.5) {
         col = airportBackground(g, t, U.e);
-    } else {
+    } else if (kind < 6.5) {
         col = trafficStreet(g, aspect * U.e.x, U.e.y, kTrafficFocal, U.e.z, U.d.w * 100.0, U.e.w, 1.0, 2.0 / U.b.y);
+    } else {
+        col = proceduralPark(g, U);
     }
 
     // neon tubes, panels and reflection streaks, out of focus at three radii
     if (inMirror) {
         // the cars behind us, dark against the street in the mirror (a little softer than the street ahead)
         col *= 1.0 - 0.85 * saturate(mix(shapesSharp.sample(s, in.uv).a, shapesSoft.sample(s, in.uv).a, 0.4));
-    } else if (kind > 0.5) {
+    } else if (kind > 0.5 && !isPark(kind)) {
         float4 softA = shapesSoft.sample(s, in.uv);
         float3 soft = softA.rgb;
         float3 layer = shapesSharp.sample(s, in.uv).rgb * U.m.y + soft * U.m.z
@@ -404,19 +543,176 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         }
         if (kind > 4.5) {
             // the airframes / car bodies (alpha of the opaque shapes) hide what is behind them
-            col *= 1.0 - saturate(kind > 5.5 ? softA.a : shapesSharp.sample(s, in.uv).a);
+            col *= 1.0 - saturate(isTraffic(kind) ? softA.a : shapesSharp.sample(s, in.uv).a);
         }
         col += layer;
     }
-    // the sign hangs just behind the glass: it drifts with the bokeh layer
+    // the sign hangs just behind the glass: it drifts with the bokeh layer.
+    // (Among trees the clock is a reflection in the pane instead: paneReflection.)
     float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
-    if (kind > 5.5) {
+    if (isTraffic(kind)) {
         // Traffic: the clock is a display in the rear-view mirror (right half), no parallax
         if (inMirror) col += neonClock(gScreen, U, clock0, clock1, clock2, clock3, s) * 0.8;
-    } else {
+    } else if (!isPark(kind)) {
         col += neonClock(gs, U, clock0, clock1, clock2, clock3, s);
     }
     return float4(col, 1.0);
+}
+
+// ───────────────────────── trees ─────────────────────────
+
+// Distance to a rounded polygonal aperture (1.0 = edge).
+float apertureDist(float2 p, float blades, float rot, float roundness) {
+    float r = length(p);
+    float seg = 2.0 * M_PI_F / blades;
+    float a = atan2(p.y, p.x) + rot + 64.0 * M_PI_F;
+    float local = fmod(a, seg) - 0.5 * seg;
+    float poly = r * cos(0.5 * seg) / cos(local);
+    return mix(poly, r, roundness);
+}
+
+
+struct SpriteVOut {
+    float4 position [[position]];
+    float2 local;                 // along the axis from end 0, and across it
+    float length [[flat]];
+    float2 radii [[flat]];
+    float softness [[flat]];
+    float4 color [[flat]];        // rgb, opacity
+    float kind [[flat]];          // 0 clump, 1 oval leaf, 2 bark, 3 palmate leaf, 4 light
+    float seed [[flat]];          // leaves: a phase, 0…2π
+    float foot [[flat]];          // 1 where a trunk meets the ground
+    float light [[flat]];         // bark: side and share of lamplight; lights: turn of the aperture
+};
+
+// Branches, leaves and clumps of foliage, drawn back to front.
+vertex SpriteVOut spriteVertex(uint vid [[vertex_id]],
+                               uint iid [[instance_id]],
+                               const device SpriteInstance* inst [[buffer(0)]],
+                               constant Uniforms& U [[buffer(1)]]) {
+    SpriteInstance sp = inst[iid];
+    float aspect = U.a.x;
+    float2 d = sp.a.zw - sp.a.xy;
+    float len = length(d);
+    float2 ax = len > 1e-6 ? d / len : float2(1.0, 0.0);
+    float2 ay = float2(-ax.y, ax.x);
+    float ext = max(sp.b.x, sp.b.y) + sp.b.z;
+    float2 c = kQuad[vid];
+    float side = sp.d.z > 0.5 ? ext * 2.1 : ext;          // room for the roots to spread
+    float2 local = float2(c.x > 0.0 ? len + ext : -ext, c.y * side);
+    float2 g = sp.a.xy + ax * local.x + ay * local.y;
+    // parallax: far trees move with the backdrop, near ones up to three times as far
+    g -= U.f.xy * float2(aspect, 1.0) * (1.0 + 2.0 * sp.c.w);
+    float2 centre = float2(aspect * 0.5, 0.5);
+    g = (g - centre) * U.k.w + centre;                    // the backdrop's zoom
+    SpriteVOut o;
+    o.position = float4(glassToClip(g, aspect), 0.0, 1.0);
+    o.local = local;
+    o.length = len;
+    o.radii = sp.b.xy;
+    o.softness = sp.b.z;
+    o.color = float4(sp.c.rgb, sp.b.w);
+    o.kind = sp.d.x;
+    o.seed = sp.d.y;
+    o.foot = sp.d.z;
+    o.light = sp.d.w;
+    return o;
+}
+
+fragment float4 spriteFragment(SpriteVOut in [[stage_in]]) {
+    float len = max(in.length, 1e-6);
+    float t = saturate(in.local.x / len);
+    float r = mix(in.radii.x, in.radii.y, t);
+    float kind = in.kind;
+    float seed = in.seed;
+    float fold = seed > M_PI_F ? 1.0 : -1.0;        // which half of a leaf catches the light
+    float3 col = in.color.rgb;
+    float d;
+
+    if (kind > 3.5) {
+        // light, added to whatever is behind it: a lamp or a window out of focus, a disc shaped
+        // by the aperture as in bokehFragment, or a glow in the wet air
+        float2 q = (in.local - float2(t * in.length, 0.0)) / r;
+        float rr = length(q);
+        if (seed > 0.5) {
+            float rot = in.light * 6.2831;
+            float dd = apertureDist(q, 7.0, rot, 0.65);
+            float edge = max(in.softness / r, 0.02);
+            float body = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, dd);
+            float rim = smoothstep(0.55, 0.97, dd) * 0.55;               // brighter outline
+            float rings = 1.0 + 0.035 * sin(dd * 38.0 + in.light * 20.0);
+            float dust = 0.93 + 0.07 * vnoise(q * 9.0 + in.light * 50.0);
+            return float4(col * body * (0.72 + rim) * rings * dust, 0.0);
+        }
+        float halo = exp(-rr * rr * 3.5) * (1.0 - smoothstep(0.85, 1.0, rr));
+        return float4(col * halo, 0.0);
+    }
+    if (kind > 2.5) {
+        // a maple or sweetgum leaf: five pointed lobes fanning out from the top of the stalk
+        const float2 axes[5] = { float2(1.0, 0.0), float2(0.5817, 0.8134), float2(0.5817, -0.8134),
+                                 float2(-0.3702, 0.9290), float2(-0.3702, -0.9290) };
+        const float reach[5] = { 0.90, 0.80, 0.80, 0.52, 0.52 };
+        float2 q = float2(in.local.x - 0.10 * len, in.local.y);
+        d = length(q) - 0.20 * len;                 // the webbing between the lobes
+        float vein = 1.0;
+        for (int i = 0; i < 5; i++) {
+            float L = reach[i] * len;
+            float s = dot(q, axes[i]) / L;
+            float e = abs(q.x * axes[i].y - q.y * axes[i].x);
+            float sc = saturate(s);
+            float width = L * 0.27 * pow(max(sin(M_PI_F * pow(sc, 0.55)), 0.0), 0.9);
+            d = min(d, max(e - width, max(-s, s - 1.0) * L));
+            if (s > 0.0 && s < 1.0) vein = min(vein, e / (0.035 * len));
+        }
+        col *= 1.0 - 0.20 * exp(-vein * vein);
+        col *= 1.0 + 0.16 * fold * clamp(q.y / (0.2 * len), -1.0, 1.0);
+        col *= mix(0.94, 1.08, t);
+    } else if (kind > 0.5 && kind < 1.5) {
+        // an oval leaf: rounded at the stalk, widest before the middle, drawn out to a point
+        float across = in.local.y / r;
+        float width = r * pow(max(sin(M_PI_F * pow(t, 0.72)), 0.0), 0.8);
+        d = max(abs(in.local.y) - width, max(-in.local.x, in.local.x - in.length));
+        col *= 1.0 + 0.20 * fold * clamp(across * 2.0, -1.0, 1.0);
+        col *= 1.0 - 0.22 * exp(-across * across * 30.0);       // midrib
+        col *= mix(0.92, 1.10, t);                              // paler towards the tip
+    } else {
+        d = length(in.local - float2(t * in.length, 0.0)) - r;
+        if (kind > 1.5) {
+            if (in.foot > 0.5 && in.local.x < in.length) {
+                // the foot of a trunk: it widens gently into its roots, more on one side than
+                // the other and never quite evenly, and meets the ground along a shallow,
+                // uneven curve, as a round column does when seen from a little above
+                float up = max(in.local.x, 0.0);
+                float side = in.local.y > 0.0 ? 1.0 : -1.0;
+                float rise = 1.0 - smoothstep(0.0, in.length, up);
+                float flare = (0.40 + 0.40 * vnoise(float2(seed * 53.0 + side * 3.7, 1.3))) * exp(-up / (1.8 * r));
+                float knots = 0.07 * sin(up / r * 2.3 + seed * 40.0 + side * 1.7);
+                r *= 1.0 + (flare + knots) * rise;
+                float yy = clamp(in.local.y / r, -1.0, 1.0);
+                float sill = -0.28 * r * sqrt(1.0 - yy * yy)
+                           + 0.16 * r * (vnoise(float2(yy * 2.5 + seed * 17.0, 4.0)) - 0.5);
+                d = max(abs(in.local.y) - r, sill - in.local.x);
+            }
+            if (d >= in.softness) return float4(0.0);   // outside the limb: skip the bark
+            // bark: a rounded limb lit from the sky, furrowed along its length, with patches of moss.
+            // Lamplight is part of the colour: it lands on the side facing the lamp, as a wet sheen
+            float across = clamp(in.local.y / r, -1.0, 1.0);
+            float round = sqrt(1.0 - across * across);
+            float share = abs(in.light);
+            float facing = smoothstep(-0.3, 0.95, across * sign(in.light));
+            // the wet sheen is broken up by the furrows and runs of water down the bark
+            facing *= 0.35 + 0.9 * vnoise(float2(in.local.x * 90.0 + seed * 61.0, across * 1.5));
+            col = col * (1.0 - share) * (0.50 + 0.60 * round) * (1.0 + 0.30 * across)
+                + col * share * (0.10 + 1.9 * facing * facing);
+            float2 q = float2(in.local.x * 70.0, in.local.y * 320.0) + seed * 91.0;
+            col *= 0.55 + 0.9 * fbm(q, 3);
+            float moss = smoothstep(0.52, 0.72, fbm(float2(in.local.x * 14.0, in.local.y * 40.0) + seed * 37.0, 3));
+            col = mix(col, float3(dot(col, float3(0.6))) * float3(0.55, 0.80, 0.35), moss * 0.40);
+        }
+    }
+
+    float a = in.color.a * (1.0 - smoothstep(-in.softness, in.softness, d));   // defocused edge
+    return float4(col * a, a);
 }
 
 // ───────────────────────── bokeh ─────────────────────────
@@ -440,7 +736,7 @@ vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
     BokehInstance b = inst[iid];
     float aspect = U.a.x;
     float2 corner = kQuad[vid] * 1.15;
-    bool traffic = U.m.x > 5.5;
+    bool traffic = isTraffic(U.m.x);
     bool inMirror = traffic && b.b.w >= 10.0;               // the mirror hangs in the car: no parallax
     float2 g = b.a.xy + (inMirror ? float2(0.0) : U.f.zw) + corner * b.a.z;   // parallax: lights
     BokehVOut o;
@@ -454,16 +750,6 @@ vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
     o.clip = traffic ? (inMirror ? 2.0 : 1.0) : 0.0;
     o.aspect = aspect;
     return o;
-}
-
-// Distance to a rounded polygonal aperture (1.0 = edge).
-float apertureDist(float2 p, float blades, float rot, float roundness) {
-    float r = length(p);
-    float seg = 2.0 * M_PI_F / blades;
-    float a = atan2(p.y, p.x) + rot + 64.0 * M_PI_F;
-    float local = fmod(a, seg) - 0.5 * seg;
-    float poly = r * cos(0.5 * seg) / cos(local);
-    return mix(poly, r, roundness);
 }
 
 fragment float4 bokehFragment(BokehVOut in [[stage_in]]) {
@@ -511,7 +797,7 @@ vertex ShapeVOut shapeVertex(uint vid [[vertex_id]],
     ShapeInstance sh = inst[iid];
     float aspect = U.a.x;
     // drifts with the bokeh layer (Traffic's mirror shapes hang in the car: they don't)
-    float2 off = (U.m.x > 5.5 && sh.d.w > 1.5) ? float2(0.0) : U.f.zw;
+    float2 off = (isTraffic(U.m.x) && sh.d.w > 1.5) ? float2(0.0) : U.f.zw;
     float2 pos, uv;
     if (sh.d.x > 0.5 && sh.d.x < 1.5) {        // tube: a capsule around p0→p1
         float2 p0 = sh.a.xy, p1 = sh.a.zw;
@@ -583,7 +869,7 @@ fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[
     float t = U.a.y;
     if (kind > 2.5 && kind < 3.5) return facadeColor(in, t);
     if (kind > 4.5) {                          // solid: an airframe, a car body, opaque
-        if (U.m.x > 5.5) {                     // Traffic: the mirror's cars stay in the mirror, the rest outside it
+        if (isTraffic(U.m.x)) {                     // Traffic: the mirror's cars stay in the mirror, the rest outside it
             if (in.info.w > 1.5 ? mirrorGlass(in.g, U.a.x) > 0.004 : mirrorHousing(in.g, U.a.x) < 0.0) discard_fragment();
         }
         return float4(in.color.rgb * in.color.a, 1.0);
@@ -776,6 +1062,54 @@ float3 shadeBead(float3 base, Bead b, float2 uv, float2 toUV, float strength,
     return mix(base, col * 1.05, b.mask * strength);
 }
 
+// The clock's tubes out of focus: `blur` 0 keeps the core, 1 leaves only the glow.
+float3 softClock(float2 q, float3 tube, constant Uniforms& U,
+                 texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s, float blur) {
+    float2 cuv = (q - U.g.xy) / U.g.zw;
+    if (any(cuv < 0.0) || any(cuv > 1.0)) return float3(0.0);
+    float core = c0.sample(s, cuv).r;
+    float glow1 = c1.sample(s, cuv).r;
+    float glow2 = c2.sample(s, cuv).r;
+    return tube * mix(core * 0.9 + glow1 * 1.5 + glow2 * 0.5, glow1 * 0.5 + glow2 * 1.6, blur);
+}
+
+// Among trees a neon sign would be out of place. There the clock stands on a table in
+// the room behind us and is mirrored faintly in the pane: soft, steady, amber in autumn
+// and light green in summer, doubled by the second pane, and mirrored again in the
+// polish of the table top. It shows best against the dark and where the glass is clear.
+float3 paneReflection(float2 uv, float aspect, float fog, float3 behind, constant Uniforms& U,
+                      texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s) {
+    if (!isPark(U.m.x) || U.h.y < 0.5) return float3(0.0);
+    const float padding = U.lc.w;
+    const float table = 0.875;                        // where the table top meets the clock
+    float2 gs = float2(uv.x * aspect, uv.y);
+    // NeonClock lays the digits out in the top-right corner; bring them down to the table
+    float drop = table - 0.012 - (U.g.y + U.g.w - padding);
+    if (gs.y < U.g.y + drop) return float3(0.0);      // above the clock there is nothing
+    float3 tube = mix(float3(0.42, 1.0, 0.40), float3(1.0, 0.50, 0.14), U.n.x);
+    float middle = U.g.x + U.g.z * 0.5;
+    float reach = (gs.x - middle) / (U.g.z * 0.5 - padding + 0.10);
+
+    float3 sum = softClock(gs - float2(0.0, drop), tube, U, c0, c1, c2, s, 0.40);
+    sum += softClock(gs - float2(0.0065, drop + 0.0040), tube, U, c0, c1, c2, s, 0.40) * 0.25;   // second pane
+
+    // the table: a faint line of light along its edge, the clock's glow lying on it,
+    // and the digits upside down in the polish, fading with depth
+    float below = gs.y - table;
+    float near = exp(-reach * reach * 1.2);
+    sum += tube * 0.030 * near * exp(-below * below / (0.0030 * 0.0030));
+    if (below > 0.0) {
+        float fade = exp(-below / 0.060);
+        sum += tube * 0.060 * near * fade;
+        float2 mirrored = float2(gs.x, table - below * 1.25);
+        sum += softClock(mirrored - float2(0.0, drop), tube, U, c0, c1, c2, s, 1.0) * 0.55 * fade;
+    }
+
+    float dark = 1.0 - smoothstep(0.02, 0.30, dot(behind, float3(0.2126, 0.7152, 0.0722)));
+    return sum * 0.30 * mix(0.55, 1.0, dark) * mix(1.0, 0.55, fog);
+}
+
+
 // Traffic: inside our car, in front of the windscreen — the top of the dashboard, the
 // steering wheel's rim (out of focus, the lens is on the glass) and the rear-view mirror.
 // The rear window, seen in the mirror: it is wet too. Drops scattered over the glass and a few
@@ -890,6 +1224,9 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
                                   texture2d<float> water [[texture(2)]],
                                   texture2d<float> fogT  [[texture(3)]],
                                   texture2d<float> paneT [[texture(4)]],
+                                  texture2d<float> clock0 [[texture(5)]],
+                                  texture2d<float> clock1 [[texture(6)]],
+                                  texture2d<float> clock2 [[texture(7)]],
                                   sampler s [[sampler(0)]]) {
     float2 uv = in.uv;                                   // screen: the scene behind the glass
     float2 uvG = (uv - 0.5) / U.k.z + 0.5 + U.k.xy;      // parallax: the pane, nearest layer
@@ -928,7 +1265,10 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     // Streaks are lit by what is behind them; bright neon is compressed so the
     // light rain stays light in front of Tokyo's signs too.
     float3 rainLight = blurCol / (1.0 + lum * 1.5);
-    clearCol += rainCurtain(float2(uv.x * aspect, uv.y), t, U.h.z) * rainLight * mix(1.1, 2.6, U.h.z);
+    // (the trees have rain of their own, falling through the lamplight: TreeField)
+    if (!isPark(U.m.x)) {
+        clearCol += rainCurtain(float2(uv.x * aspect, uv.y), t, U.h.z) * rainLight * mix(1.1, 2.6, U.h.z);
+    }
     float3 fogCol = blurCol * 0.8 + lum * 0.12 + float3(0.008, 0.010, 0.013); // milky scatter
     float3 glass = mix(clearCol, fogCol, fog);
 
@@ -951,7 +1291,8 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     dropCol += lower * blurCol * 0.7;                                // back-light gathered at the lower edge
 
     float3 col = mix(glass, dropCol, dropMask);
-    if (U.m.x > 5.5) col = trafficInterior(col, uv, aspect, t, scene, blurT, s);
+    if (isTraffic(U.m.x)) col = trafficInterior(col, uv, aspect, t, scene, blurT, s);
+    col += paneReflection(uv, aspect, fog, col, U, clock0, clock1, clock2, s);
 
     // ── camera
     col = aces(col * 1.1);

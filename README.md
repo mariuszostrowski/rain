@@ -8,9 +8,9 @@ https://github.com/user-attachments/assets/1ae42c4f-cede-4613-9cfa-1e23ab27f5ca
 
 https://github.com/user-attachments/assets/eb79b99e-a0ff-4397-a4ec-4d112a5f673c
 
-## Seven nights to choose from
+## Eight nights to choose from
 
-Pick a scene in **Options…**. The glass, the drops, the condensation, the rain falling outside and the neon clock are the same in all of them. Only the world behind the pane changes. Scene names are translated into your language, apart from Tokyo, which is Tokyo everywhere.
+Pick a scene in **Options…**. The glass, the drops and the condensation are the same in all of them. Only the world behind the pane changes. Scene names are translated into your language, apart from Tokyo, which is Tokyo everywhere.
 
 ### Street.
 A city street at night.
@@ -79,6 +79,17 @@ Stuck in a jam on a three-lane street, looking out through your own windscreen.
 - Inside the car, the top of the steering wheel sits at the bottom left, and the rear-view mirror shows the street behind you: the queues' headlights, the street lamps and the cars that have just passed, all moving as you move.
 - The airframes are solid, so they hide whatever lights are behind them. Each run picks a new viewpoint, new aircraft and liveries, a new layout of masts and vehicles and new clouds.
 
+### City Park.
+The edge of town: a park at night, its trees swaying as gusts roll through, with the lights beyond them out of focus.
+
+- Every tree is grown as a branching skeleton, and each limb is a spring that the gusts push against. Trunks lean a little, boughs rock, twigs whip about and settle again in the lulls. Some trees fork low into a spreading crown, others keep one strong stem, and on some the outer limbs sag.
+- The trees by the window carry single leaves, oval on some and five-pointed like maple or sweetgum on others, that stream downwind in a gust and flash their paler undersides.
+- Lamps along a wet walk further back light the crowns from below, catch the wet bark on one side and shine in the rain falling through their glow, and the walk mirrors them.
+- Beyond the park a road runs past houses. Its street lamps, the lit windows and the cars going by show as soft discs through the trunks and leaves, like the lights in the city scenes.
+- Choose the **season**. In summer the trees are green and full. In autumn they turn gold, orange and red, some have already thinned out, leaves drift down, and what has fallen lies pooled around each trunk.
+- Four sliders set the **daylight** left in the sky, the brightness of the **lamps**, the **light from your own window** falling on what is close, and **how many trees** there are.
+- A neon sign would be out of place here, so the clock is one standing on a table in the room, seen as a soft, steady reflection low in the pane: amber in autumn, light green in summer.
+
 ## What you'll see
 
 **Water that behaves like water.** Rain lands on the glass as tiny beads that grow and merge. Once a drop gets heavy enough it breaks loose and slides down in fits and starts, catching on the glass, drifting sideways and swallowing every drop in its path. Each drop is a tiny lens that shows an upside-down view of the night behind it.
@@ -91,11 +102,11 @@ Stuck in a jam on a three-lane street, looking out through your own windscreen.
 
 **A camera held by a calm hand.** The view drifts slowly and never repeats. The world outside, its lights and the glass are three depth planes, and each moves at its own speed. The far background barely moves, the bokeh and neon move a little more and the pane with its drops moves the most. The parallax gives the scene real depth.
 
-**An optional neon clock.** A cyan neon sign hangs just behind the glass in the top-right corner of every scene. It shows the time in your system's format, 12- or 24-hour, with your language's digits. Because it sits behind the pane, it fogs over, refracts upside-down in passing drops and drifts with the parallax like the rest of the scene. Every so often it stutters through a burst of quick dropouts, like a real tube with a tired transformer. On a 12-hour clock, AM and PM are stacked beside the digits. The current one is lit and the other is a switched-off tube that is barely visible. The clock is off by default.
+**An optional neon clock.** A cyan neon sign hangs just behind the glass in the top-right corner of the city and airport scenes. It shows the time in your system's format, 12- or 24-hour, with your language's digits. Because it sits behind the pane, it fogs over, refracts upside-down in passing drops and drifts with the parallax like the rest of the scene. Every so often it stutters through a burst of quick dropouts, like a real tube with a tired transformer. On a 12-hour clock, AM and PM are stacked beside the digits. The current one is lit and the other is a switched-off tube that is barely visible. The clock is off by default.
 
-**Rain outside, too.** In every scene you can see the rain itself falling between the window and the lights, as fine streaks lit only by what is behind them. Turn on **Heavy rain** in Options for a downpour: a much denser curtain outside, about twice as many drops landing on the glass and twice as many rings on the river. It is off by default.
+**Rain outside, too.** In the city and airport scenes you can see the rain itself falling between the window and the lights, as fine streaks lit only by what is behind them. Among the trees the rain shows where it falls through the light of the lamps. Turn on **Heavy rain** in Options for a downpour: a much denser curtain outside, about twice as many drops landing on the glass, twice as many rings on the river, and among the trees three times the rain in the lamplight with more of it showing faintly all across the view. It is off by default.
 
-**A different night every time.** Each run builds its scene anew: a different street, a different arrangement of boats and lights on the river, a different side of a Tokyo street, a different skyline, a different airfield, a different apron.
+**A different night every time.** Each run builds its scene anew: a different street, a different arrangement of boats and lights on the river, a different side of a Tokyo street, a different skyline, a different airfield, a different apron, a different stand of trees under a different sky.
 
 **Easy on the battery.** With **Save energy on battery** (on by default), Rain switches to 30 frames per second and renders at 75 % of the display's resolution whenever the Mac runs on battery or in Low Power Mode. That roughly halves the GPU work, and the slow-moving rain looks almost the same. On power it runs at full quality.
 
@@ -111,13 +122,15 @@ Stuck in a jam on a three-lane street, looking out through your own windscreen.
 1. Open `rain.xcodeproj` in Xcode and build (⌘B).
 2. **Product → Show Build Folder in Finder**, then double-click `Rain.saver`.
 3. Choose **Rain** in **System Settings → Screen Saver**.
-4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport or Traffic) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On macOS 26, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
+4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic or City Park) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. With City Park chosen, the season and its sliders appear in the same sheet. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On macOS 26, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
+To try changes without reinstalling, run `tools/preview.sh`. It builds the saver and runs it in an ordinary window, with keys to switch scenes and to step through the City Park settings.
+
 ## Your own street
 
-By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport and Traffic are always procedural.
+By default, the Street scene is generated procedurally. To use your own photo, drop one or more images named `background*.jpg`, `.heic` or `.png` into the `rain/` folder (for example `background-tokyo.jpg`, `background-2.heic`) and rebuild. Rain picks one at random each time it starts, the same one on every display, and procedural bokeh lights are layered on top. Dark, slightly blurred night shots work best. River, Tokyo, Skyscrapers, Landing, Airport, Traffic and City Park are always procedural.
 
 ## How it works
 
@@ -126,17 +139,17 @@ Every frame goes through these GPU passes:
 | Pass | What it does |
 | --- | --- |
 | Shapes | River, Tokyo, Skyscrapers, Landing, Airport and Traffic: neon tubes, glowing panels, airframes, car bodies, water streaks and building facades are drawn into their own layer, then blurred at three radii (sharp, soft and a wide haze). Facades, parked jets and the cars ahead in a jam are opaque and drawn far to near, so nearer ones hide the ones behind (building windows are worked out in the shader); glows and reflections are added on top |
-| Scene | The world behind the glass (photo or procedural), the blurred shape layers, a few hundred instanced bokeh discs and the neon clock, in HDR. Rain rings on the river are worked out on the water plane, so perspective flattens them on its own |
+| Scene | The world behind the glass (photo or procedural), the blurred shape layers, a few hundred instanced bokeh discs and the neon clock, in HDR. Rain rings on the river are worked out on the water plane, so perspective flattens them on its own. The trees are tens of thousands of soft-edged sprites for limbs and leaves over a procedural backdrop, and that scene is then put slightly out of focus as a whole |
 | Blur | A heavy Gaussian blur of the scene, which is what you see through the fog |
 | Water | Every drop is drawn into one combined height map, so touching drops merge smoothly |
 | Condensation | A persistent fog and wetness map: water wipes it away, then it slowly re-forms |
-| Composite | Refraction through each drop, fogged glass, micro-beads, rain falling in front of the lights, filmic tone mapping, vignette and grain |
+| Composite | Refraction through each drop, fogged glass, micro-beads, rain falling in front of the lights, the clock's reflection among the trees, filmic tone mapping, vignette and grain |
 
 Each layer is sampled with its own parallax offset, so a single camera drift moves the background, the lights and the glass by different amounts.
 
 The neon clock is rasterised with Core Text only when the displayed time changes. It is then blurred once into four glow layers, from the white-hot tube core to a wide haze, and the scene shader just adds them up.
 
-Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats, sign behaviour, aviation lights, aircraft and apron traffic and the neon flicker run on the CPU. Each scene is a small "world" that hands the renderer its lights and shapes every frame.
+Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats, sign behaviour, aviation lights, aircraft and apron traffic, the trees' sway and the neon flicker run on the CPU. Each scene is a small "world" that hands the renderer its lights and shapes every frame.
 
 | File | Contents |
 | --- | --- |
@@ -151,6 +164,9 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats
 | `LandingWorld.swift` | Landing |
 | `AirportWorld.swift` | Airport |
 | `TrafficWorld.swift` | Traffic: the lanes' stop-and-go, and the view in the rear-view mirror |
+| `TreeField.swift` | City Park: wind, motion and drawing of the trees |
+| `TreeGrowth.swift` | City Park: how the scene is laid out and its trees are grown |
+| `Settings.swift` | The City Park scene's season, lighting and density |
 | `NeonClock.swift` | The neon clock sign and its flicker |
 | `PowerState.swift` | Battery and Low Power Mode detection for energy saving |
 | `RainOptions.swift` | Settings, the Options sheet and its translations |

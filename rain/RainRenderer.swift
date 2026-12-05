@@ -5,7 +5,9 @@
 //  Frame pipeline:
 //   0. shapes    – neon tubes / panels / water streaks of River and Tokyo (½ res),
 //                  blurred at three radii (½, ¼, ⅛ res, MPS)
-//   1. scene     – the world behind the glass (Street, River or Tokyo) + bokeh (½ res, HDR)
+//   1. scene     – the world behind the glass (Street, River, Tokyo or Trees) + bokeh;
+//                  the trees themselves are soft sprites                   (½ res, HDR)
+//   1b. defocus  – Trees only: the scene put slightly out of focus as a whole (½ res, MPS)
 //   2. blur      – heavy gaussian of the scene, seen through condensation  (⅙ res, MPS)
 //   3. water     – drops splatted as metaballs: R = height, G = height·radius (½ res)
 //   4. fog       – persistent condensation map: R = fog, G = wetness       (½ res, ping-pong)
@@ -30,7 +32,11 @@ struct RainUniforms {
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
     var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
-    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic), shape-layer weights: sharp, soft, haze
+    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 City Park), shape-layer weights: sharp, soft, haze
+    var n: SIMD4<Float> // trees: autumn, daylight, wind direction, the walk's height on screen
+    var l0: SIMD4<Float> // trees: first lamp, foot x, foot y, power | x of the light by the window
+    var l1: SIMD4<Float> // trees: second lamp | strength of the light by the window
+    var lc: SIMD4<Float> // trees: colour of the lamps | padding around the clock's digits
 }
 
 struct GPUDrop {
@@ -41,6 +47,14 @@ struct GPUDrop {
 struct GPUBokeh {
     var a: SIMD4<Float> // x, y, radius, intensity
     var b: SIMD4<Float> // r, g, b, seed
+}
+
+/// A soft-edged shape along an axis: a clump of foliage, a single leaf or a length of bark.
+struct GPUSprite {
+    var a: SIMD4<Float> // x0, y0, x1, y1
+    var b: SIMD4<Float> // radius0, radius1, softness, opacity
+    var c: SIMD4<Float> // r, g, b, parallax weight (0 far … 1 near)
+    var d: SIMD4<Float> // kind (0 clump, 1 oval leaf, 2 bark, 3 palmate leaf, 4 light), seed, foot of a trunk, -
 }
 
 private enum RendererError: Error { case missingFunction(String) }
@@ -63,6 +77,7 @@ final class RainRenderer {
     private let dropPipeline: MTLRenderPipelineState
     private let fogPipeline: MTLRenderPipelineState
     private let compositePipeline: MTLRenderPipelineState
+    private let spritePipeline: MTLRenderPipelineState
     private let panePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let photo: MTLTexture
@@ -72,13 +87,17 @@ final class RainRenderer {
     private let dropBuffers: [MTLBuffer]
     private let bokehBuffers: [MTLBuffer]
     private let shapeBuffers: [MTLBuffer]
+    private let spriteBuffers: [MTLBuffer]
     private let simulation: DropSimulation
     private let world: SceneWorld
+    private let trees: TreeField?           // the world again, when it is the trees: they draw sprites too
     private let scene: RainScene
     private let seed: Float
     private let inFlight = DispatchSemaphore(value: RainRenderer.framesInFlight)
 
     private var sceneTex: MTLTexture?
+    private var softTex: MTLTexture?        // trees only: the scene after defocus
+    private var defocus: MPSImageGaussianBlur?
     private var smallTex: MTLTexture?
     private var blurTex: MTLTexture?
     private var waterTex: MTLTexture?
@@ -119,16 +138,21 @@ final class RainRenderer {
     /// Heavier rain: more drops landing on the glass, a denser curtain of rain
     /// outside and more rings on the river (off by default, see RainOptions).
     var heavyRain = false {
-        didSet { simulation.rainIntensity = heavyRain ? 2.0 : 1.0 }
+        didSet {
+            simulation.rainIntensity = heavyRain ? 2.0 : 1.0
+            trees?.heavyRain = heavyRain
+        }
     }
 
     // Parallax: a slow, gentle camera drift. Nearer layers move further.
     private static let streetShift: Float = 0.006   // far street (uv)
     private static let bokehShift: Float = 0.016    // out-of-focus lights
     private static let glassShift: Float = 0.030    // the pane with its drops (nearest)
+    private static let foliageShift: Float = 0.0132 // trees: highlights among the leaves
 
     /// `worldSeed`: shared by all displays of one activation, so they show the same scene.
-    init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool, scene: RainScene, worldSeed: UInt64? = nil) {
+    init?(layer: CAMetalLayer, bundle: Bundle, isPreview: Bool, scene: RainScene,
+          settings: RainSettings = RainSettings(), worldSeed: UInt64? = nil) {
         guard let device = layer.device ?? MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         layer.device = device
@@ -141,12 +165,13 @@ final class RainRenderer {
             return nil
         }
 
-        let sceneP, bokehP, shapeP, facadeP, drop, fog, composite, paneP: MTLRenderPipelineState
+        let sceneP, bokehP, shapeP, facadeP, sprite, drop, fog, composite, paneP: MTLRenderPipelineState
         do {
             sceneP = try Self.pipeline(device, library, "fullscreenVertex", "sceneFragment", .rgba16Float, additive: false)
             bokehP = try Self.pipeline(device, library, "bokehVertex", "bokehFragment", .rgba16Float, additive: true)
             shapeP = try Self.pipeline(device, library, "shapeVertex", "shapeFragment", .rgba16Float, additive: true)
             facadeP = try Self.pipeline(device, library, "shapeVertex", "shapeFragment", .rgba16Float, additive: false)
+            sprite = try Self.pipeline(device, library, "spriteVertex", "spriteFragment", .rgba16Float, additive: false, over: true)
             drop = try Self.pipeline(device, library, "dropVertex", "dropFragment", .rg16Float, additive: true)
             fog = try Self.pipeline(device, library, "fullscreenVertex", "fogFragment", .rg16Float, additive: false)
             composite = try Self.pipeline(device, library, "fullscreenVertex", "compositeFragment", layer.pixelFormat, additive: false)
@@ -167,6 +192,7 @@ final class RainRenderer {
         var dbs: [MTLBuffer] = []
         var bbs: [MTLBuffer] = []
         var sbs: [MTLBuffer] = []
+        var tbs: [MTLBuffer] = []       // trees: their sprites
         for _ in 0..<Self.framesInFlight {
             guard let db = device.makeBuffer(length: MemoryLayout<GPUDrop>.stride * Self.maxDrops, options: .storageModeShared),
                   let bb = device.makeBuffer(length: MemoryLayout<GPUBokeh>.stride * Self.maxLights, options: .storageModeShared),
@@ -175,10 +201,16 @@ final class RainRenderer {
             dbs.append(db)
             bbs.append(bb)
             sbs.append(sb)
+            if scene == .trees {
+                guard let tb = device.makeBuffer(length: MemoryLayout<GPUSprite>.stride * TreeField.maxSprites,
+                                                 options: .storageModeShared) else { return nil }
+                tbs.append(tb)
+            }
         }
 
         // own photos replace the procedural street only
-        let seed64 = worldSeed ?? (UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1)
+        let seed64 = settings.seed != 0 ? settings.seed
+            : worldSeed ?? (UInt64(Date().timeIntervalSinceReferenceDate * 1000) | 1)
         let loaded = scene == .street ? Self.loadPhoto(device: device, bundle: bundle, seed: seed64) : nil
         guard let photoTexture = loaded ?? Self.placeholderTexture(device: device),
               let blankTexture = Self.placeholderTexture(device: device) else { return nil }
@@ -194,6 +226,7 @@ final class RainRenderer {
         self.dropPipeline = drop
         self.fogPipeline = fog
         self.compositePipeline = composite
+        self.spritePipeline = sprite
         self.panePipeline = paneP
         self.sampler = sampler
         self.photo = photoTexture
@@ -205,9 +238,11 @@ final class RainRenderer {
         self.dropBuffers = dbs
         self.bokehBuffers = bbs
         self.shapeBuffers = sbs
+        self.spriteBuffers = tbs
         // drops are each display's own; identical drops on two screens would look fake
         self.simulation = DropSimulation(seed: UInt64.random(in: 1...UInt64.max), detail: isPreview ? 0.6 : 1.0)
         self.scene = scene
+        var trees: TreeField?
         switch scene {
         case .street: self.world = BokehField(seed: seed64 &* 2_654_435_761)
         case .river:  self.world = RiverWorld(seed: seed64 &* 2_654_435_761)
@@ -216,7 +251,12 @@ final class RainRenderer {
         case .landing: self.world = LandingWorld(seed: seed64 &* 2_654_435_761)
         case .airport: self.world = AirportWorld(seed: seed64 &* 2_654_435_761)
         case .traffic: self.world = TrafficWorld(seed: seed64 &* 2_654_435_761)
+        case .trees:
+            let field = TreeField(seed: seed64 &* 0xD6E8_FEB8_6659_FD93, settings: settings, detail: isPreview ? 0.5 : 1.0)
+            self.world = field
+            trees = field
         }
+        self.trees = trees
         self.seed = Float(seed64 % 1000) / 1000.0
         var phaseRNG = RandomGenerator(seed: seed64 &* 0x9E37_79B9)
         self.cameraPhase = SIMD4(phaseRNG.range(0, 6.283), phaseRNG.range(0, 6.283),
@@ -264,22 +304,32 @@ final class RainRenderer {
             into: shapeBuffer.contents().bindMemory(to: GPUShape.self, capacity: Self.maxShapes),
             capacity: Self.maxShapes)
         let opaqueCount = world.opaqueShapeCount
+        var spriteCount = 0
+        if let trees {
+            spriteCount = trees.write(
+                into: spriteBuffers[bufferIndex].contents().bindMemory(to: GPUSprite.self, capacity: TreeField.maxSprites),
+                capacity: TreeField.maxSprites)
+        }
 
         var u = RainUniforms(
             a: SIMD4(aspect, time, dt, needsFogInit ? 1 : 0),
             b: SIMD4(Float(width), Float(height), Float(waterTex.width), Float(waterTex.height)),
             c: SIMD4(photoAspect, hasPhoto ? 1 : 0, 0.8, 0.11),
-            d: SIMD4(16.0, 7.0, 1.0, seed),
+            d: SIMD4(16.0, 7.0, trees == nil ? 1.0 : TreeField.fogStrength, seed),
             e: world.sceneParams,
             f: .zero,
             k: .zero,
             g: .zero,
             h: .zero,
-            m: scene.shaderParams)
+            m: scene.shaderParams,
+            n: trees?.treeParams ?? .zero,
+            l0: .zero, l1: .zero, lc: .zero)
+        if let trees { (u.l0, u.l1, u.lc) = trees.lampParams }
         let cam = cameraPosition()
         let street = -cam * Self.streetShift
-        let lights = -cam * Self.bokehShift
         let pane = -cam * Self.glassShift
+        // among trees the bokeh layer holds highlights in the foliage, which drift with it
+        let lights = trees == nil ? -cam * Self.bokehShift : cam * Self.foliageShift
         u.f = SIMD4(street.x, street.y, lights.x * aspect, lights.y)
         // Each layer is zoomed just enough that its edges never come into view
         u.k = SIMD4(pane.x, pane.y, 1 + 2.2 * Self.glassShift, 1 + 2.2 * Self.streetShift)
@@ -299,6 +349,7 @@ final class RainRenderer {
             let sign = clock.update(dt: dt, aspect: aspect, commandBuffer: cb)
             u.g = sign.region
             u.h = SIMD4(sign.level, 1, 0, 0)
+            u.lc.w = Float(NeonClock.padding)       // for the clock's reflection among trees
             clockTextures = clock.textures
         }
 
@@ -346,6 +397,12 @@ final class RainRenderer {
             for i in 0..<3 { enc.setFragmentTexture(shapeLayers[i], index: 5 + i) }
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            if spriteCount > 0 {
+                enc.setRenderPipelineState(spritePipeline)
+                enc.setVertexBuffer(spriteBuffers[bufferIndex], offset: 0, index: 0)
+                enc.setVertexBytes(&u, length: uSize, index: 1)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: spriteCount)
+            }
             if lightCount > 0 {
                 enc.setRenderPipelineState(bokehPipeline)
                 enc.setVertexBuffer(bokehBuffer, offset: 0, index: 0)
@@ -355,8 +412,15 @@ final class RainRenderer {
             enc.endEncoding()
         }
 
+        // 1b. The other scenes are nothing but out-of-focus lights; the trees get their defocus here
+        var viewTex = sceneTex
+        if let defocus, let softTex {
+            defocus.encode(commandBuffer: cb, sourceTexture: sceneTex, destinationTexture: softTex)
+            viewTex = softTex
+        }
+
         // 2. Heavy blur for the condensation layer
-        scaler.encode(commandBuffer: cb, sourceTexture: sceneTex, destinationTexture: smallTex)
+        scaler.encode(commandBuffer: cb, sourceTexture: viewTex, destinationTexture: smallTex)
         gaussian.encode(commandBuffer: cb, sourceTexture: smallTex, destinationTexture: blurTex)
 
         // 3. Water height field
@@ -397,11 +461,15 @@ final class RainRenderer {
         if let enc = beginPass(cb, drawable.texture, clear: nil) {
             enc.setRenderPipelineState(compositePipeline)
             enc.setFragmentBytes(&u, length: uSize, index: 0)
-            enc.setFragmentTexture(sceneTex, index: 0)
+            enc.setFragmentTexture(viewTex, index: 0)
             enc.setFragmentTexture(blurTex, index: 1)
             enc.setFragmentTexture(waterTex, index: 2)
             enc.setFragmentTexture(fogDst, index: 3)
             enc.setFragmentTexture(paneTex ?? blank, index: 4)
+            // among trees the clock is a reflection in the pane, added here (paneReflection)
+            for i in 0..<3 {
+                enc.setFragmentTexture(i < clockTextures.count ? clockTextures[i] : blank, index: 5 + i)
+            }
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
@@ -446,6 +514,12 @@ final class RainRenderer {
         let sw = max(1, width / 6), sh = max(1, height / 6)
 
         sceneTex = makeTexture(.rgba16Float, hw, hh, [.renderTarget, .shaderRead])
+        if trees != nil {
+            softTex = makeTexture(.rgba16Float, hw, hh, [.shaderRead, .shaderWrite])
+            let d = MPSImageGaussianBlur(device: device, sigma: max(1.0, Float(hh) * TreeField.defocus))
+            d.edgeMode = .clamp
+            defocus = d
+        }
         smallTex = makeTexture(.rgba16Float, sw, sh, [.shaderRead, .shaderWrite])
         blurTex = makeTexture(.rgba16Float, sw, sh, [.shaderRead, .shaderWrite])
         waterTex = makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead])
@@ -488,21 +562,23 @@ final class RainRenderer {
     }
 
     private static func pipeline(_ device: MTLDevice, _ lib: MTLLibrary, _ v: String, _ f: String,
-                                 _ format: MTLPixelFormat, additive: Bool) throws -> MTLRenderPipelineState {
+                                 _ format: MTLPixelFormat, additive: Bool, over: Bool = false) throws -> MTLRenderPipelineState {
         guard let vf = lib.makeFunction(name: v) else { throw RendererError.missingFunction(v) }
         guard let ff = lib.makeFunction(name: f) else { throw RendererError.missingFunction(f) }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = vf
         d.fragmentFunction = ff
         d.colorAttachments[0].pixelFormat = format
-        if additive, let ca = d.colorAttachments[0] {
+        if additive || over, let ca = d.colorAttachments[0] {
+            // `over`: premultiplied colour laid over what is there (the trees' sprites)
+            let destination: MTLBlendFactor = over ? .oneMinusSourceAlpha : .one
             ca.isBlendingEnabled = true
             ca.rgbBlendOperation = .add
             ca.alphaBlendOperation = .add
             ca.sourceRGBBlendFactor = .one
-            ca.destinationRGBBlendFactor = .one
+            ca.destinationRGBBlendFactor = destination
             ca.sourceAlphaBlendFactor = .one
-            ca.destinationAlphaBlendFactor = .one
+            ca.destinationAlphaBlendFactor = destination
         }
         return try device.makeRenderPipelineState(descriptor: d)
     }
