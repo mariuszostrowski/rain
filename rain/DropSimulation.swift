@@ -62,6 +62,11 @@ final class DropSimulation {
 
     var rainIntensity: Float = 1
 
+    /// How far the pane leans back: 0 an upright window, ~0.6 a car's raked windscreen. A leaning
+    /// pane catches more rain, and less of gravity pulls along it, so drops grow bigger before
+    /// they let go and then creep down slowly. (The view of it, foreshortened, is the shader's.)
+    var incline: Float = 0
+
     // Tuning
     private let minRadius: Float = 0.0022
     private let maxRadius: Float = 0.0125
@@ -89,7 +94,7 @@ final class DropSimulation {
 
         // Rain arrives in slow gusts
         let gust = 0.55 + 0.9 * (0.5 + 0.5 * sin(time * 0.11) * sin(time * 0.047 + 1.3))
-        spawnAccumulator += 26 * aspect * rainIntensity * detail * gust * dt
+        spawnAccumulator += 26 * aspect * rainIntensity * (1 + 0.35 * incline) * detail * gust * dt
         while spawnAccumulator >= 1 {
             spawnAccumulator -= 1
             spawnRainDrop()
@@ -132,7 +137,8 @@ final class DropSimulation {
             if d.r < 0.0008 { d.dead = true; return }
         }
         d.stretch += (1 - d.stretch) * min(1, dt * 5)
-        if d.r > slideRadius && rng.chance((d.r - slideRadius) * 140 * dt) {
+        let letGo = slideRadius * (1 + 0.3 * incline)
+        if d.r > letGo && rng.chance((d.r - letGo) * 140 * dt) {
             d.moving = true
             d.vy = 0.02
             d.evaporation = 0
@@ -142,7 +148,7 @@ final class DropSimulation {
     }
 
     private func slide(_ d: inout Drop, dt: Float) {
-        let terminal = min(0.5, max(0.04, (d.r - 0.0045) * 52))
+        let terminal = min(0.5, max(0.04, (d.r - 0.0045) * 52)) * (1 - 0.6 * incline)
 
         if d.stall > 0 {
             d.stall -= dt
@@ -185,23 +191,71 @@ final class DropSimulation {
         if d.y - d.r > 1.05 || d.x < -0.1 || d.x > aspect + 0.1 { d.dead = true }
     }
 
-    private func mergeSliding() {
-        for i in drops.indices where drops[i].moving && !drops[i].dead {
-            for j in drops.indices where j != i && !drops[j].dead {
-                let dx = drops[j].x - drops[i].x
-                let dy = drops[j].y - drops[i].y
-                let lim = (drops[i].r + drops[j].r) * 0.72
-                guard dx * dx + dy * dy < lim * lim else { continue }
+    // Spatial grid for merging: drops bucketed by cell (counting sort), so a sliding drop
+    // only looks at its 3×3 neighbourhood instead of every drop on the pane. The cell is
+    // as large as the biggest merge distance ((0.028 + 0.028) × 0.72 ≈ 0.04).
+    private let cellSize: Float = 0.041
+    private var cellStart: [Int] = []
+    private var cursor: [Int] = []
+    private var cellOf: [Int] = []
+    private var bucketed: [Int] = []
 
-                let a2 = drops[i].r * drops[i].r
-                let b2 = drops[j].r * drops[j].r
-                let total = a2 + b2
-                drops[i].x = (drops[i].x * a2 + drops[j].x * b2) / total
-                drops[i].y = max(drops[i].y, (drops[i].y * a2 + drops[j].y * b2) / total)
-                drops[i].r = min(sqrt(total), maxMergedRadius)
-                drops[i].vy += 0.04
-                drops[i].stall = 0
-                drops[j].dead = true
+    private func mergeSliding() {
+        guard drops.contains(where: { $0.moving && !$0.dead }) else { return }
+        let n = drops.count
+        let cols = max(1, Int(((aspect + 0.1) / cellSize).rounded(.up)))
+        let rows = max(1, Int((1.25 / cellSize).rounded(.up)))
+        let cells = cols * rows
+        if cellStart.count != cells + 1 {
+            cellStart = Array(repeating: 0, count: cells + 1)
+            cursor = Array(repeating: 0, count: cells + 1)
+        } else {
+            for k in cellStart.indices { cellStart[k] = 0 }
+        }
+        if cellOf.count < n {
+            cellOf = Array(repeating: 0, count: n + 256)
+            bucketed = Array(repeating: 0, count: n + 256)
+        }
+        func cellX(_ x: Float) -> Int { min(max(Int((x + 0.05) / cellSize), 0), cols - 1) }
+        func cellY(_ y: Float) -> Int { min(max(Int((y + 0.1) / cellSize), 0), rows - 1) }
+
+        for i in 0..<n {
+            let c = cellY(drops[i].y) * cols + cellX(drops[i].x)
+            cellOf[i] = c
+            cellStart[c + 1] += 1
+        }
+        for k in 0..<cells { cellStart[k + 1] += cellStart[k] }
+        for k in 0..<cells { cursor[k] = cellStart[k] }
+        for i in 0..<n {
+            let c = cellOf[i]
+            bucketed[cursor[c]] = i
+            cursor[c] += 1
+        }
+
+        for i in 0..<n where drops[i].moving && !drops[i].dead {
+            let cx = cellOf[i] % cols, cy = cellOf[i] / cols
+            for gy in max(cy - 1, 0)...min(cy + 1, rows - 1) {
+                for gx in max(cx - 1, 0)...min(cx + 1, cols - 1) {
+                    let c = gy * cols + gx
+                    for k in cellStart[c]..<cellStart[c + 1] {
+                        let j = bucketed[k]
+                        if j == i || drops[j].dead || drops[i].dead { continue }
+                        let dx = drops[j].x - drops[i].x
+                        let dy = drops[j].y - drops[i].y
+                        let lim = (drops[i].r + drops[j].r) * 0.72
+                        guard dx * dx + dy * dy < lim * lim else { continue }
+
+                        let a2 = drops[i].r * drops[i].r
+                        let b2 = drops[j].r * drops[j].r
+                        let total = a2 + b2
+                        drops[i].x = (drops[i].x * a2 + drops[j].x * b2) / total
+                        drops[i].y = max(drops[i].y, (drops[i].y * a2 + drops[j].y * b2) / total)
+                        drops[i].r = min(sqrt(total), maxMergedRadius)
+                        drops[i].vy += 0.04
+                        drops[i].stall = 0
+                        drops[j].dead = true
+                    }
+                }
             }
         }
     }

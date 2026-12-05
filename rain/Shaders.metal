@@ -19,17 +19,21 @@ struct Uniforms {
     float4 f; // parallax: street offset (uv), bokeh offset (glass units)
     float4 k; // parallax: glass offset (uv), glass zoom, street zoom
     float4 g; // neon clock region: x, y, width, height (glass units)
-    float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, padding around the clock's digits
-    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Trees), shape-layer weights: sharp, soft, haze
-    float4 n; // trees: autumn, daylight, wind direction, -
+    float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
+    float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 City Park), shape-layer weights: sharp, soft, haze
+    float4 n; // trees: autumn, daylight, wind direction, the walk's height on screen
     float4 l0; // trees: first lamp, foot x, foot y, power | x of the light by the window
     float4 l1; // trees: second lamp | strength of the light by the window
-    float4 lc; // trees: colour of the lamps
+    float4 lc; // trees: colour of the lamps | padding around the clock's digits
 };
 struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
 struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
 struct ShapeInstance { float4 a; float4 b; float4 c; float4 d; }; // p0p1 | p2p3 | rgb, intensity | kind, width, pattern, reflection
 struct SpriteInstance { float4 a; float4 b; float4 c; float4 d; }; // a: x0, y0, x1, y1 | b: r0, r1, softness, opacity | c: rgb, parallax | d: kind, seed, foot of a trunk
+
+// Scene kinds that the shaders tell apart (see RainScene.shaderParams).
+inline bool isTraffic(float kind) { return kind > 5.5 && kind < 6.5; }
+inline bool isPark(float kind)    { return kind > 6.5; }
 
 constant float kGroundNear = 0.06;   // trees: perspective of the ground, 1 / depth at the bottom edge
 
@@ -370,6 +374,80 @@ float3 proceduralPark(float2 g, constant Uniforms& U) {
     return col * light;
 }
 
+// Traffic: a three-lane street seen from the driver's seat, and the same street behind us
+// in the rear-view mirror. Camera constants and mirror geometry must match TrafficWorld.swift.
+constant float kTrafficCamH = 1.15;
+constant float kTrafficFocal = 0.92;
+constant float kMirrorFocal = 0.30;
+
+float4 trafficMirror(float aspect) {          // centre xy, half size xy (glass units)
+    // up in the top-right corner, wide enough that the neon clock sits in its right half
+    float hw = min(aspect * 0.16, 0.27);
+    return float4(aspect - 0.035 - hw, 0.115, hw, 0.085);
+}
+
+float sdRoundBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// The mirror with its stalk up to the headliner (signed distance, < 0 inside).
+float mirrorHousing(float2 g, float aspect) {
+    float4 M = trafficMirror(aspect);
+    float box = sdRoundBox(g - M.xy, M.zw, 0.04);
+    float stalk = sdRoundBox(g - float2(M.x, (M.y - 0.05) * 0.5), float2(0.02, (M.y + 0.05) * 0.5), 0.005);
+    return min(box, stalk);
+}
+
+float mirrorGlass(float2 g, float aspect) {
+    float4 M = trafficMirror(aspect);
+    return sdRoundBox(g - M.xy, M.zw - 0.012, 0.03);
+}
+
+// The street from a camera at (vx, hz) with focal length f. dir = +1 looking ahead, −1 looking back
+// (the lane markings then run the other way). pix: one pixel in glass units.
+float3 trafficStreet(float2 g, float vx, float hz, float f, float warm, float sk, float odo, float dir, float pix) {
+    float2 q = (g - float2(vx, hz)) * (kTrafficFocal / f);   // in the main camera's units
+    float y = q.y;
+    float side = saturate(abs(q.x) / 0.9);
+    float3 hazeColor = mix(float3(0.020, 0.028, 0.050), float3(0.060, 0.030, 0.012), warm);
+    float haze = exp(-abs(y) * 7.0);
+    float3 col = mix(float3(0.004, 0.006, 0.012), float3(0.010, 0.010, 0.016), saturate(y + 0.5)) + hazeColor * haze;
+
+    float skyline = -(0.05 + 0.38 * side * side) * (0.7 + 0.6 * fbm(float2(q.x * 1.7 + sk, 2.3), 3));
+    float building = smoothstep(skyline - 0.05, skyline + 0.05, y) * (1.0 - smoothstep(0.0, 0.10, y));
+    float3 facade = float3(0.010, 0.009, 0.010)
+                  + hazeColor * 0.75 * pow(fbm(float2(q.x * 2.5, y * 1.8) + 4.0 + sk, 3), 3.0);
+    col = mix(col, facade, building * 0.9);
+
+    float road = smoothstep(-0.01, 0.08, y);
+    float streak = fbm(float2(q.x * 4.0 + sk, y * 0.6 + 1.0), 3);
+    float3 asphalt = float3(0.012, 0.011, 0.012) + hazeColor * haze * 1.6
+                   + hazeColor * 0.6 * streak * (1.0 - side * 0.4) * exp(-y * 2.0);
+    col = mix(col, asphalt, road);
+
+    // lane markings: dashed between the three lanes, solid along the edges, softly out of focus
+    if (y > 0.003) {
+        float gd = kTrafficCamH * kTrafficFocal / y;            // ground distance (m)
+        float wx = q.x * gd / kTrafficFocal;                    // across the road (m)
+        float soft = pix * kTrafficFocal / f + 0.004;           // blur, in main-camera glass units
+        float wpx = soft * gd / kTrafficFocal;
+        float sz = soft * gd * gd / (kTrafficCamH * kTrafficFocal);
+        float z = odo + dir * gd;
+        float mc = fract((z - 1.5) / 9.0 + 0.5) * 9.0 - 4.5;   // 3 m dash, 6 m gap
+        float dash = 1.0 - smoothstep(1.5 - sz, 1.5 + sz, abs(mc));
+        dash = mix(dash, 0.333, saturate(sz * 0.5));
+        float lanesL = saturate((0.09 + wpx - abs(wx + 1.75)) / (2.0 * wpx))
+                     + saturate((0.09 + wpx - abs(wx - 1.75)) / (2.0 * wpx));
+        float edges = saturate((0.10 + wpx - abs(wx + 5.35)) / (2.0 * wpx))
+                    + saturate((0.10 + wpx - abs(wx - 5.35)) / (2.0 * wpx));
+        float lit = 0.10 + 0.10 * exp(-gd / 14.0) + 0.30 * exp(-gd / 50.0);
+        float marks = (lanesL * dash + edges) * lit * (1.0 - smoothstep(140.0, 200.0, gd)) * smoothstep(0.003, 0.01, y);
+        col += marks * (float3(0.9, 0.88, 0.82) * 0.6 + hazeColor * 4.0);
+    }
+    return col;
+}
+
 float3 photoSample(texture2d<float> photo, sampler s, float2 uv, float viewAspect, float photoAspect) {
     float2 p = uv - 0.5;
     if (viewAspect > photoAspect) p.y *= photoAspect / viewAspect;
@@ -416,8 +494,15 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
     float kind = U.m.x;
     float2 uvS = (in.uv - 0.5) / U.k.w + 0.5 + U.f.xy;   // parallax: far street
     float2 g = float2(uvS.x * aspect, uvS.y);
+    // Traffic: the rear-view mirror shows the street behind us. It hangs inside the car,
+    // so it stays put on screen; the composite picks this patch up as the mirror's glass.
+    float2 gScreen = float2(in.uv.x * aspect, in.uv.y);
+    bool inMirror = isTraffic(kind) && mirrorHousing(gScreen, aspect) < 0.006;
     float3 col;
-    if (kind < 0.5) {
+    if (inMirror) {
+        float4 M = trafficMirror(aspect);
+        col = trafficStreet(gScreen, M.x, M.y + 0.006, kMirrorFocal, U.e.z, U.d.w * 100.0 + 37.0, U.e.w, -1.0, 2.0 / U.b.y);
+    } else if (kind < 0.5) {
         col = U.c.y > 0.5 ? photoSample(photo, s, uvS, aspect, U.c.x) * U.c.z : proceduralStreet(g, aspect, U.e);
     } else if (kind < 1.5) {
         col = riverBackground(g, t, U.e);
@@ -429,13 +514,19 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
         col = landingBackground(g, t, U.e);
     } else if (kind < 5.5) {
         col = airportBackground(g, t, U.e);
+    } else if (kind < 6.5) {
+        col = trafficStreet(g, aspect * U.e.x, U.e.y, kTrafficFocal, U.e.z, U.d.w * 100.0, U.e.w, 1.0, 2.0 / U.b.y);
     } else {
         col = proceduralPark(g, U);
     }
 
     // neon tubes, panels and reflection streaks, out of focus at three radii
-    if (kind > 0.5 && kind < 5.5) {
-        float3 soft = shapesSoft.sample(s, in.uv).rgb;
+    if (inMirror) {
+        // the cars behind us, dark against the street in the mirror (a little softer than the street ahead)
+        col *= 1.0 - 0.85 * saturate(mix(shapesSharp.sample(s, in.uv).a, shapesSoft.sample(s, in.uv).a, 0.4));
+    } else if (kind > 0.5 && !isPark(kind)) {
+        float4 softA = shapesSoft.sample(s, in.uv);
+        float3 soft = softA.rgb;
         float3 layer = shapesSharp.sample(s, in.uv).rgb * U.m.y + soft * U.m.z
                      + shapesHaze.sample(s, in.uv).rgb * U.m.w;
         if (kind < 1.5) {
@@ -451,15 +542,18 @@ fragment float4 sceneFragment(FSOut in [[stage_in]],
             col = mix(col, float3(0.002, 0.003, 0.005), cover);
         }
         if (kind > 4.5) {
-            // the airframes (alpha of the opaque shapes) hide what is behind them
-            col *= 1.0 - saturate(shapesSharp.sample(s, in.uv).a);
+            // the airframes / car bodies (alpha of the opaque shapes) hide what is behind them
+            col *= 1.0 - saturate(isTraffic(kind) ? softA.a : shapesSharp.sample(s, in.uv).a);
         }
         col += layer;
     }
     // the sign hangs just behind the glass: it drifts with the bokeh layer.
     // (Among trees the clock is a reflection in the pane instead: paneReflection.)
-    if (kind < 5.5) {
-        float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
+    float2 gs = float2(in.uv.x * aspect, in.uv.y) - U.f.zw;
+    if (isTraffic(kind)) {
+        // Traffic: the clock is a display in the rear-view mirror (right half), no parallax
+        if (inMirror) col += neonClock(gScreen, U, clock0, clock1, clock2, clock3, s) * 0.8;
+    } else if (!isPark(kind)) {
         col += neonClock(gs, U, clock0, clock1, clock2, clock3, s);
     }
     return float4(col, 1.0);
@@ -630,6 +724,9 @@ struct BokehVOut {
     float intensity;
     float2 catDir;
     float seed;
+    float2 g;        // glass position
+    float clip;      // Traffic: 1 street light (hidden behind the mirror), 2 mirror light (only in its glass)
+    float aspect;
 };
 
 vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
@@ -639,7 +736,9 @@ vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
     BokehInstance b = inst[iid];
     float aspect = U.a.x;
     float2 corner = kQuad[vid] * 1.15;
-    float2 g = b.a.xy + U.f.zw + corner * b.a.z;           // parallax: lights
+    bool traffic = isTraffic(U.m.x);
+    bool inMirror = traffic && b.b.w >= 10.0;               // the mirror hangs in the car: no parallax
+    float2 g = b.a.xy + (inMirror ? float2(0.0) : U.f.zw) + corner * b.a.z;   // parallax: lights
     BokehVOut o;
     o.position = float4(glassToClip(g, aspect), 0.0, 1.0);
     o.local = corner;
@@ -647,10 +746,16 @@ vertex BokehVOut bokehVertex(uint vid [[vertex_id]],
     o.intensity = b.a.w;
     o.seed = b.b.w;
     o.catDir = (b.a.xy - float2(aspect * 0.5, 0.5)) / float2(aspect * 0.5, 0.5);
+    o.g = g;
+    o.clip = traffic ? (inMirror ? 2.0 : 1.0) : 0.0;
+    o.aspect = aspect;
     return o;
 }
 
 fragment float4 bokehFragment(BokehVOut in [[stage_in]]) {
+    if (in.clip > 0.5) {
+        if (in.clip < 1.5 ? mirrorHousing(in.g, in.aspect) < 0.0 : mirrorGlass(in.g, in.aspect) > 0.0) discard_fragment();
+    }
     float2 p = in.local;
     float cat = length(in.catDir);
     float2 cdir = cat > 1e-3 ? in.catDir / cat : float2(0.0);
@@ -691,7 +796,8 @@ vertex ShapeVOut shapeVertex(uint vid [[vertex_id]],
                              constant Uniforms& U [[buffer(1)]]) {
     ShapeInstance sh = inst[iid];
     float aspect = U.a.x;
-    float2 off = U.f.zw;                       // drifts with the bokeh layer
+    // drifts with the bokeh layer (Traffic's mirror shapes hang in the car: they don't)
+    float2 off = (isTraffic(U.m.x) && sh.d.w > 1.5) ? float2(0.0) : U.f.zw;
     float2 pos, uv;
     if (sh.d.x > 0.5 && sh.d.x < 1.5) {        // tube: a capsule around p0→p1
         float2 p0 = sh.a.xy, p1 = sh.a.zw;
@@ -762,7 +868,12 @@ fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[
     float pattern = in.info.z;
     float t = U.a.y;
     if (kind > 2.5 && kind < 3.5) return facadeColor(in, t);
-    if (kind > 4.5) return float4(in.color.rgb * in.color.a, 1.0);   // solid: an airframe, opaque
+    if (kind > 4.5) {                          // solid: an airframe, a car body, opaque
+        if (isTraffic(U.m.x)) {                     // Traffic: the mirror's cars stay in the mirror, the rest outside it
+            if (in.info.w > 1.5 ? mirrorGlass(in.g, U.a.x) > 0.004 : mirrorHousing(in.g, U.a.x) < 0.0) discard_fragment();
+        }
+        return float4(in.color.rgb * in.color.a, 1.0);
+    }
     // in the Airport scene everything else glows on top of the airframes without hiding the scene
     float coverage = U.m.x > 4.5 ? 0.0 : 1.0;
     if (kind > 3.5) {                          // soft glare: landing lights in the rain
@@ -816,7 +927,7 @@ vertex DropVOut dropVertex(uint vid [[vertex_id]],
     const float ext = 1.65;
     float2 local = float2(c.x * ext * 1.1,
                           c.y < 0.0 ? c.y * ext * st * 1.15 : c.y * ext * (1.0 + (st - 1.0) * 0.3));
-    float2 g = d.a.xy + local * r;
+    float2 g = d.a.xy + local * r * float2(1.0, U.h.w);   // squashed on a raked windscreen (Traffic)
     DropVOut o;
     o.position = float4(glassToClip(g, aspect), 0.0, 1.0);
     o.local = local;
@@ -968,8 +1079,8 @@ float3 softClock(float2 q, float3 tube, constant Uniforms& U,
 // polish of the table top. It shows best against the dark and where the glass is clear.
 float3 paneReflection(float2 uv, float aspect, float fog, float3 behind, constant Uniforms& U,
                       texture2d<float> c0, texture2d<float> c1, texture2d<float> c2, sampler s) {
-    if (U.m.x < 5.5 || U.h.y < 0.5) return float3(0.0);
-    const float padding = U.h.w;
+    if (!isPark(U.m.x) || U.h.y < 0.5) return float3(0.0);
+    const float padding = U.lc.w;
     const float table = 0.875;                        // where the table top meets the clock
     float2 gs = float2(uv.x * aspect, uv.y);
     // NeonClock lays the digits out in the top-right corner; bring them down to the table
@@ -998,15 +1109,124 @@ float3 paneReflection(float2 uv, float aspect, float fog, float3 behind, constan
     return sum * 0.30 * mix(0.55, 1.0, dark) * mix(1.0, 0.55, fog);
 }
 
+
+// Traffic: inside our car, in front of the windscreen — the top of the dashboard, the
+// steering wheel's rim (out of focus, the lens is on the glass) and the rear-view mirror.
+// The rear window, seen in the mirror: it is wet too. Drops scattered over the glass and a few
+// rivulets running down it, all well out of focus (the lens is on the windscreen, the rear
+// window is ~3 m away through the mirror). Returns a refraction offset (glass units) in xy,
+// how much water is there in z (for extra blur) and a darkening in w (the drops' rims).
+float4 rearWindowWater(float2 g, float t) {
+    float2 off = float2(0.0);
+    float water = 0.0, dark = 0.0;
+    // drops, two sizes
+    for (int L = 0; L < 2; L++) {
+        float scale = L == 0 ? 55.0 : 95.0;
+        float2 q = g * scale + float(L) * 17.3;
+        float2 id = floor(q);
+        float2 f = fract(q) - 0.5;
+        float3 h = hash32(id + 3.1 + float(L) * 9.7);
+        if (h.x > 0.6) continue;
+        float r = mix(0.16, 0.36, h.z);
+        float2 d = (f - (h.xy - 0.5) * (1.0 - 2.0 * r) * 0.9) / r;
+        float l = length(d);
+        float m = 1.0 - smoothstep(0.55, 1.05, l);
+        off += d * m * (0.0035 / scale * 55.0);
+        water += m;
+        dark += smoothstep(0.45, 0.95, l) * m;
+    }
+    // rivulets: a drop sliding down, wobbling, leaving a wet trail above it
+    float cx = g.x * 38.0;
+    float col = floor(cx);
+    float3 hc = hash32(float2(col, 7.3));
+    if (hc.x < 0.3) {
+        float span = 0.26;
+        float speed = 0.025 + 0.05 * hc.y;
+        float head = -0.04 + fract(t * speed / span + hc.z) * span;
+        float wob = fract(cx) - 0.5 + 0.12 * sin(g.y * 70.0 + hc.z * 40.0);
+        float above = head - g.y;
+        float trail = step(0.0, above) * exp(-above * 9.0) * (1.0 - smoothstep(0.06, 0.16, abs(wob)));
+        float by = (g.y - head) / 0.007;
+        float bead = exp(-by * by) * (1.0 - smoothstep(0.12, 0.3, abs(wob)));
+        off += float2(sign(wob) * trail * 0.0025, 0.0) + float2(wob, g.y - head) * bead * 0.02;
+        water += trail * 0.6 + bead;
+        dark += bead * smoothstep(0.1, 0.3, abs(wob)) * 0.5;
+    }
+    return float4(off, saturate(water), saturate(dark));
+}
+
+float3 trafficInterior(float3 col, float2 uv, float aspect, float t,
+                       texture2d<float> scene, texture2d<float> blurT, sampler s) {
+    float2 g = float2(uv.x * aspect, uv.y);
+    // how much light the street throws into the car (a few taps of the blurred scene, uniform:
+    // every pixel reads the same three texels, so this is cheap)
+    float3 street = blurT.sample(s, float2(0.3, 0.45)).rgb + blurT.sample(s, float2(0.5, 0.5)).rgb
+                  + blurT.sample(s, float2(0.7, 0.45)).rgb;
+    float spill = dot(street, float3(0.111));
+
+    // the A-pillar on the left: a dark, out-of-focus strut running from the top-left corner
+    // down towards the dashboard; beyond it a sliver of the side window
+    float pillarX = (0.02 + 0.10 * g.y) * aspect / 1.78;            // its inner edge at this height
+    float pillar = (1.0 - smoothstep(pillarX - 0.012, pillarX + 0.012, g.x))
+                 * smoothstep(pillarX - 0.075, pillarX - 0.05, g.x);
+    float side = 1.0 - smoothstep(pillarX - 0.075, pillarX - 0.05, g.x);
+    col *= 1.0 - side * 0.55;                                         // tinted side glass
+    col = mix(col, float3(0.016, 0.016, 0.018) + spill * 0.05, pillar * 0.93);
+
+    // the top of the dashboard, low and dark
+    float xn = uv.x * 2.0 - 1.0;
+    float dashTop = 0.905 - 0.015 * (1.0 - xn * xn);
+    float dash = smoothstep(dashTop - 0.012, dashTop + 0.025, g.y);
+    col = mix(col, float3(0.012, 0.012, 0.014) + spill * 0.02 * (1.0 - smoothstep(0.0, 0.08, g.y - dashTop)), dash * 0.94);
+
+    float2 wc = float2(0.25 * aspect, 1.16), wr = float2(0.30 * aspect, 0.39);
+    float2 e = (g - wc) / wr;
+    float el = length(e);
+    const float th = 0.115 / 0.39, b = 0.045;
+    float ring = (1.0 - smoothstep(1.0 - b, 1.0 + b, el)) * smoothstep(1.0 - th - b, 1.0 - th + b, el);
+    float shine = smoothstep(0.90, 0.97, el) * (1.0 - smoothstep(0.97, 1.02, el)) * saturate(-e.y);
+    col = mix(col, float3(0.015, 0.014, 0.015), ring * 0.95)
+        + shine * ring * min(spill * 6.0, 1.0) * 0.08 * float3(0.9, 0.85, 0.8);
+    float2 ig = (g - float2(wc.x, 0.95)) / float2(0.16, 0.045);
+    col += exp(-dot(ig, ig)) * 0.035 * float3(0.6, 0.85, 1.0);     // instruments glowing behind the wheel
+
+    float housing = 1.0 - smoothstep(-0.012, 0.012, mirrorHousing(g, aspect));
+    col = mix(col, float3(0.012, 0.012, 0.013), housing * 0.96);
+    float glassM = 1.0 - smoothstep(-0.005, 0.003, mirrorGlass(g, aspect));
+    float2 px = 1.0 / float2(float(scene.get_width()), float(scene.get_height()));
+    float3 refl = float3(0.0);
+    if (glassM > 0.0) {
+        float4 w = rearWindowWater(g, t);
+        float2 ruv = uv + w.xy / float2(aspect, 1.0);
+        float rad = 0.8 + 2.2 * w.z;                         // water blurs the view behind it
+        for (int i = 0; i < 6; i++) {
+            float a = float(i) * 1.0472 + 0.4;
+            refl += scene.sample(s, ruv + px * rad * float2(cos(a), sin(a))).rgb;
+        }
+        refl = refl / 6.0 * (1.0 - 0.55 * w.w);
+        // a light film of condensation on the rear window: a faint milky lift
+        refl = refl * 0.92 + dot(refl, float3(0.333)) * 0.08 + 0.004;
+    }
+    return mix(col, refl * 0.6, glassM);
+}
+
+// The pane's own static noise, baked once per drawable size instead of every pixel of every
+// frame: r = smudges on the glass (5-octave fbm), gb = the wet film's ripple. Pane uv space.
+fragment float4 paneFragment(FSOut in [[stage_in]], constant Uniforms& U [[buffer(0)]]) {
+    float2 g = float2(in.uv.x * U.a.x, in.uv.y);
+    return float4(fbm(g * 4.0 + 11.0, 5), vnoise(g * 55.0), vnoise(g * 55.0 + 5.2), 1.0);
+}
+
 fragment float4 compositeFragment(FSOut in [[stage_in]],
                                   constant Uniforms& U [[buffer(0)]],
                                   texture2d<float> scene [[texture(0)]],
                                   texture2d<float> blurT [[texture(1)]],
                                   texture2d<float> water [[texture(2)]],
                                   texture2d<float> fogT  [[texture(3)]],
-                                  texture2d<float> clock0 [[texture(4)]],
-                                  texture2d<float> clock1 [[texture(5)]],
-                                  texture2d<float> clock2 [[texture(6)]],
+                                  texture2d<float> paneT [[texture(4)]],
+                                  texture2d<float> clock0 [[texture(5)]],
+                                  texture2d<float> clock1 [[texture(6)]],
+                                  texture2d<float> clock2 [[texture(7)]],
                                   sampler s [[sampler(0)]]) {
     float2 uv = in.uv;                                   // screen: the scene behind the glass
     float2 uvG = (uv - 0.5) / U.k.z + 0.5 + U.k.xy;      // parallax: the pane, nearest layer
@@ -1032,10 +1252,11 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     // ── glass: clear / wet film / condensation
     float2 fw = fogT.sample(s, uvG).rg;
     float wet = fw.g;
-    float smudge = fbm(g * 4.0 + 11.0, 5);
+    float4 pane = paneT.sample(s, uvG);                  // static noise of the pane (see paneFragment)
+    float smudge = pane.r;
     float fog = saturate(fw.r * U.d.z * (0.78 + 0.35 * smudge));
 
-    float2 film = (float2(vnoise(g * 55.0), vnoise(g * 55.0 + 5.2)) - 0.5) * 0.005 * wet * toUV;
+    float2 film = (pane.gb - 0.5) * 0.005 * wet * toUV;
     float3 clearCol = scene.sample(s, uv + film).rgb * (1.0 - 0.15 * wet);
 
     float3 blurCol = blurT.sample(s, uv).rgb;
@@ -1045,7 +1266,7 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     // light rain stays light in front of Tokyo's signs too.
     float3 rainLight = blurCol / (1.0 + lum * 1.5);
     // (the trees have rain of their own, falling through the lamplight: TreeField)
-    if (U.m.x < 5.5) {
+    if (!isPark(U.m.x)) {
         clearCol += rainCurtain(float2(uv.x * aspect, uv.y), t, U.h.z) * rainLight * mix(1.1, 2.6, U.h.z);
     }
     float3 fogCol = blurCol * 0.8 + lum * 0.12 + float3(0.008, 0.010, 0.013); // milky scatter
@@ -1070,6 +1291,7 @@ fragment float4 compositeFragment(FSOut in [[stage_in]],
     dropCol += lower * blurCol * 0.7;                                // back-light gathered at the lower edge
 
     float3 col = mix(glass, dropCol, dropMask);
+    if (isTraffic(U.m.x)) col = trafficInterior(col, uv, aspect, t, scene, blurT, s);
     col += paneReflection(uv, aspect, fog, col, U, clock0, clock1, clock2, s);
 
     // ── camera

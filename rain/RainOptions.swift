@@ -17,11 +17,15 @@ enum RainOptions {
     private static let showClockKey = "ShowClock"
     private static let sceneKey = "Scene"
     private static let heavyRainKey = "HeavyRain"
+    private static let differentViewsKey = "DifferentViews"
+    private static let powerSavingKey = "PowerSaving"
+    private static let stillCameraKey = "StillCamera"
 
     private static var defaults: ScreenSaverDefaults? {
         let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
         let d = ScreenSaverDefaults(forModuleWithName: id)
-        d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false])
+        d?.register(defaults: [showClockKey: false, sceneKey: RainScene.street.rawValue, heavyRainKey: false,
+                                differentViewsKey: false, powerSavingKey: true, stillCameraKey: false])
         return d
     }
 
@@ -43,6 +47,36 @@ enum RainOptions {
         }
     }
 
+    /// Each display builds its own random take on the scene (off: all displays show the same one).
+    static var differentViews: Bool {
+        get { defaults?.bool(forKey: differentViewsKey) ?? false }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: differentViewsKey)
+            d.synchronize()
+        }
+    }
+
+    /// On battery or in Low Power Mode: 30 fps and 75 % resolution (see PowerState). On by default.
+    static var powerSaving: Bool {
+        get { defaults?.bool(forKey: powerSavingKey) ?? true }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: powerSavingKey)
+            d.synchronize()
+        }
+    }
+
+    /// No camera drift: the street, the lights and the pane stay put (off by default).
+    static var stillCamera: Bool {
+        get { defaults?.bool(forKey: stillCameraKey) ?? false }
+        set {
+            guard let d = defaults else { return }
+            d.set(newValue, forKey: stillCameraKey)
+            d.synchronize()
+        }
+    }
+
     static var scene: RainScene {
         get { RainScene(rawValue: defaults?.string(forKey: sceneKey) ?? "") ?? .street }
         set {
@@ -56,61 +90,61 @@ enum RainOptions {
 // MARK: - Localisation
 
 enum RainStrings {
-    /// [language: (show clock, done, scene, heavy rain)] — every language macOS can be set to.
-    private static let table: [String: (String, String, String, String)] = [
-        "en": ("Show clock", "Done", "Scene", "Heavy rain"),
-        "ar": ("إظهار الساعة", "تم", "المشهد", "مطر غزير"),
-        "bg": ("Показвай часовник", "Готово", "Сцена", "Силен дъжд"),
-        "bn": ("ঘড়ি দেখান", "সম্পন্ন", "দৃশ্য", "ভারী বৃষ্টি"),
-        "ca": ("Mostra el rellotge", "Fet", "Escena", "Pluja intensa"),
-        "cs": ("Zobrazovat hodiny", "Hotovo", "Scéna", "Silný déšť"),
-        "da": ("Vis ur", "Færdig", "Scene", "Kraftig regn"),
-        "de": ("Uhr anzeigen", "Fertig", "Szene", "Starker Regen"),
-        "el": ("Εμφάνιση ρολογιού", "Τέλος", "Σκηνή", "Έντονη βροχή"),
-        "es": ("Mostrar reloj", "OK", "Escena", "Lluvia intensa"),
-        "et": ("Kuva kell", "Valmis", "Stseen", "Tugev vihm"),
-        "fi": ("Näytä kello", "Valmis", "Näkymä", "Rankkasade"),
-        "fr": ("Afficher l’horloge", "OK", "Scène", "Pluie intense"),
-        "gu": ("ઘડિયાળ બતાવો", "થઈ ગયું", "દૃશ્ય", "ભારે વરસાદ"),
-        "he": ("הצגת שעון", "סיום", "סצנה", "גשם כבד"),
-        "hi": ("घड़ी दिखाएँ", "पूर्ण", "दृश्य", "तेज़ बारिश"),
-        "hr": ("Prikaži sat", "Gotovo", "Scena", "Jaka kiša"),
-        "hu": ("Óra megjelenítése", "Kész", "Jelenet", "Erős eső"),
-        "id": ("Tampilkan jam", "Selesai", "Adegan", "Hujan lebat"),
-        "it": ("Mostra orologio", "Fine", "Scena", "Pioggia intensa"),
-        "ja": ("時計を表示", "完了", "シーン", "強い雨"),
-        "kk": ("Сағатты көрсету", "Дайын", "Көрініс", "Нөсер жаңбыр"),
-        "kn": ("ಗಡಿಯಾರ ತೋರಿಸಿ", "ಮುಗಿದಿದೆ", "ದೃಶ್ಯ", "ಭಾರೀ ಮಳೆ"),
-        "ko": ("시계 표시", "완료", "장면", "강한 비"),
-        "lt": ("Rodyti laikrodį", "Atlikta", "Scena", "Smarkus lietus"),
-        "lv": ("Rādīt pulksteni", "Gatavs", "Aina", "Stiprs lietus"),
-        "ml": ("ക്ലോക്ക് കാണിക്കുക", "പൂർത്തിയായി", "ദൃശ്യം", "കനത്ത മഴ"),
-        "mr": ("घड्याळ दाखवा", "पूर्ण झाले", "दृश्य", "मुसळधार पाऊस"),
-        "ms": ("Tunjukkan jam", "Selesai", "Adegan", "Hujan lebat"),
-        "nb": ("Vis klokke", "Ferdig", "Scene", "Kraftig regn"),
-        "nl": ("Toon klok", "Gereed", "Scène", "Hevige regen"),
-        "or": ("ଘଣ୍ଟା ଦେଖାନ୍ତୁ", "ହୋଇଗଲା", "ଦୃଶ୍ୟ", "ପ୍ରବଳ ବର୍ଷା"),
-        "pa": ("ਘੜੀ ਦਿਖਾਓ", "ਹੋ ਗਿਆ", "ਦ੍ਰਿਸ਼", "ਭਾਰੀ ਮੀਂਹ"),
-        "pl": ("Wyświetlaj zegar", "Gotowe", "Scena", "Intensywny deszcz"),
-        "pt": ("Mostrar relógio", "OK", "Cena", "Chuva intensa"),
-        "ro": ("Afișează ceasul", "Gata", "Scenă", "Ploaie torențială"),
-        "ru": ("Показывать часы", "Готово", "Сцена", "Сильный дождь"),
-        "sk": ("Zobrazovať hodiny", "Hotovo", "Scéna", "Silný dážď"),
-        "sl": ("Prikaži uro", "Končano", "Prizor", "Močan dež"),
-        "sr": ("Прикажи сат", "Готово", "Сцена", "Јака киша"),
-        "sv": ("Visa klocka", "Klar", "Scen", "Kraftigt regn"),
-        "ta": ("கடிகாரத்தைக் காட்டு", "முடிந்தது", "காட்சி", "கனமழை"),
-        "te": ("గడియారం చూపించు", "పూర్తయింది", "దృశ్యం", "భారీ వర్షం"),
-        "th": ("แสดงนาฬิกา", "เสร็จสิ้น", "ฉาก", "ฝนตกหนัก"),
-        "tr": ("Saati göster", "Bitti", "Sahne", "Şiddetli yağmur"),
-        "uk": ("Показувати годинник", "Готово", "Сцена", "Сильний дощ"),
-        "ur": ("گھڑی دکھائیں", "ہو گیا", "منظر", "تیز بارش"),
-        "vi": ("Hiển thị đồng hồ", "Xong", "Cảnh", "Mưa lớn"),
-        "zh-Hans": ("显示时钟", "完成", "场景", "大雨"),
-        "zh-Hant": ("顯示時鐘", "完成", "場景", "大雨"),
+    /// [language: (show clock, done, scene, heavy rain, different view on each display, save energy on battery, still camera)] — every language macOS can be set to.
+    private static let table: [String: (String, String, String, String, String, String, String)] = [
+        "en": ("Show clock", "Done", "Scene", "Heavy rain", "Different view on each display", "Save energy on battery", "Still camera"),
+        "ar": ("إظهار الساعة", "تم", "المشهد", "مطر غزير", "منظر مختلف على كل شاشة", "توفير الطاقة عند العمل بالبطارية", "كاميرا ثابتة"),
+        "bg": ("Показвай часовник", "Готово", "Сцена", "Силен дъжд", "Различен изглед на всеки екран", "Пести енергия на батерия", "Неподвижна камера"),
+        "bn": ("ঘড়ি দেখান", "সম্পন্ন", "দৃশ্য", "ভারী বৃষ্টি", "প্রতিটি ডিসপ্লেতে আলাদা দৃশ্য", "ব্যাটারিতে শক্তি সাশ্রয়", "স্থির ক্যামেরা"),
+        "ca": ("Mostra el rellotge", "Fet", "Escena", "Pluja intensa", "Vista diferent a cada pantalla", "Estalvia energia amb bateria", "Càmera fixa"),
+        "cs": ("Zobrazovat hodiny", "Hotovo", "Scéna", "Silný déšť", "Jiný pohled na každém displeji", "Šetřit energii na baterii", "Nehybná kamera"),
+        "da": ("Vis ur", "Færdig", "Scene", "Kraftig regn", "Forskellig visning på hver skærm", "Spar energi på batteri", "Stillestående kamera"),
+        "de": ("Uhr anzeigen", "Fertig", "Szene", "Starker Regen", "Unterschiedliche Ansicht auf jedem Display", "Energie sparen im Akkubetrieb", "Feststehende Kamera"),
+        "el": ("Εμφάνιση ρολογιού", "Τέλος", "Σκηνή", "Έντονη βροχή", "Διαφορετική όψη σε κάθε οθόνη", "Εξοικονόμηση ενέργειας με μπαταρία", "Σταθερή κάμερα"),
+        "es": ("Mostrar reloj", "OK", "Escena", "Lluvia intensa", "Vista distinta en cada pantalla", "Ahorrar energía con batería", "Cámara fija"),
+        "et": ("Kuva kell", "Valmis", "Stseen", "Tugev vihm", "Igal kuvaril erinev vaade", "Säästa akutoitel energiat", "Liikumatu kaamera"),
+        "fi": ("Näytä kello", "Valmis", "Näkymä", "Rankkasade", "Eri näkymä jokaisella näytöllä", "Säästä virtaa akkukäytössä", "Liikkumaton kamera"),
+        "fr": ("Afficher l’horloge", "OK", "Scène", "Pluie intense", "Vue différente sur chaque écran", "Économiser l’énergie sur batterie", "Caméra fixe"),
+        "gu": ("ઘડિયાળ બતાવો", "થઈ ગયું", "દૃશ્ય", "ભારે વરસાદ", "દરેક ડિસ્પ્લે પર અલગ દૃશ્ય", "બેટરી પર ઊર્જા બચાવો", "સ્થિર કૅમેરા"),
+        "he": ("הצגת שעון", "סיום", "סצנה", "גשם כבד", "תצוגה שונה בכל מסך", "חיסכון באנרגיה בסוללה", "מצלמה נייחת"),
+        "hi": ("घड़ी दिखाएँ", "पूर्ण", "दृश्य", "तेज़ बारिश", "हर डिस्प्ले पर अलग दृश्य", "बैटरी पर ऊर्जा बचाएँ", "स्थिर कैमरा"),
+        "hr": ("Prikaži sat", "Gotovo", "Scena", "Jaka kiša", "Drugačiji prikaz na svakom zaslonu", "Štedi energiju na bateriji", "Nepomična kamera"),
+        "hu": ("Óra megjelenítése", "Kész", "Jelenet", "Erős eső", "Eltérő nézet minden kijelzőn", "Energiatakarékosság akkumulátoron", "Mozdulatlan kamera"),
+        "id": ("Tampilkan jam", "Selesai", "Adegan", "Hujan lebat", "Tampilan berbeda di setiap layar", "Hemat energi saat pakai baterai", "Kamera diam"),
+        "it": ("Mostra orologio", "Fine", "Scena", "Pioggia intensa", "Vista diversa su ogni schermo", "Risparmia energia a batteria", "Telecamera fissa"),
+        "ja": ("時計を表示", "完了", "シーン", "強い雨", "ディスプレイごとに異なる景色", "バッテリー使用時に省電力", "カメラを固定"),
+        "kk": ("Сағатты көрсету", "Дайын", "Көрініс", "Нөсер жаңбыр", "Әр дисплейде әртүрлі көрініс", "Батареяда қуатты үнемдеу", "Қозғалмайтын камера"),
+        "kn": ("ಗಡಿಯಾರ ತೋರಿಸಿ", "ಮುಗಿದಿದೆ", "ದೃಶ್ಯ", "ಭಾರೀ ಮಳೆ", "ಪ್ರತಿ ಡಿಸ್‌ಪ್ಲೇಯಲ್ಲಿ ವಿಭಿನ್ನ ನೋಟ", "ಬ್ಯಾಟರಿಯಲ್ಲಿ ಶಕ್ತಿ ಉಳಿಸಿ", "ಸ್ಥಿರ ಕ್ಯಾಮೆರಾ"),
+        "ko": ("시계 표시", "완료", "장면", "강한 비", "디스플레이마다 다른 풍경", "배터리 사용 시 절전", "카메라 고정"),
+        "lt": ("Rodyti laikrodį", "Atlikta", "Scena", "Smarkus lietus", "Skirtingas vaizdas kiekviename ekrane", "Taupyti energiją naudojant akumuliatorių", "Nejudanti kamera"),
+        "lv": ("Rādīt pulksteni", "Gatavs", "Aina", "Stiprs lietus", "Atšķirīgs skats katrā displejā", "Taupīt enerģiju, darbojoties ar akumulatoru", "Nekustīga kamera"),
+        "ml": ("ക്ലോക്ക് കാണിക്കുക", "പൂർത്തിയായി", "ദൃശ്യം", "കനത്ത മഴ", "ഓരോ ഡിസ്‌പ്ലേയിലും വ്യത്യസ്ത കാഴ്ച", "ബാറ്ററിയിൽ ഊർജം ലാഭിക്കുക", "സ്ഥിരമായ ക്യാമറ"),
+        "mr": ("घड्याळ दाखवा", "पूर्ण झाले", "दृश्य", "मुसळधार पाऊस", "प्रत्येक डिस्प्लेवर वेगळे दृश्य", "बॅटरीवर ऊर्जा वाचवा", "स्थिर कॅमेरा"),
+        "ms": ("Tunjukkan jam", "Selesai", "Adegan", "Hujan lebat", "Pandangan berbeza pada setiap paparan", "Jimat tenaga semasa guna bateri", "Kamera pegun"),
+        "nb": ("Vis klokke", "Ferdig", "Scene", "Kraftig regn", "Ulik visning på hver skjerm", "Spar energi på batteri", "Stillestående kamera"),
+        "nl": ("Toon klok", "Gereed", "Scène", "Hevige regen", "Ander beeld op elk scherm", "Energie besparen op batterij", "Stilstaande camera"),
+        "or": ("ଘଣ୍ଟା ଦେଖାନ୍ତୁ", "ହୋଇଗଲା", "ଦୃଶ୍ୟ", "ପ୍ରବଳ ବର୍ଷା", "ପ୍ରତ୍ୟେକ ଡିସପ୍ଲେରେ ଭିନ୍ନ ଦୃଶ୍ୟ", "ବ୍ୟାଟେରୀରେ ଶକ୍ତି ସଞ୍ଚୟ", "ସ୍ଥିର କ୍ୟାମେରା"),
+        "pa": ("ਘੜੀ ਦਿਖਾਓ", "ਹੋ ਗਿਆ", "ਦ੍ਰਿਸ਼", "ਭਾਰੀ ਮੀਂਹ", "ਹਰ ਡਿਸਪਲੇ ਉੱਤੇ ਵੱਖਰਾ ਦ੍ਰਿਸ਼", "ਬੈਟਰੀ ਉੱਤੇ ਊਰਜਾ ਬਚਾਓ", "ਸਥਿਰ ਕੈਮਰਾ"),
+        "pl": ("Wyświetlaj zegar", "Gotowe", "Scena", "Intensywny deszcz", "Różne ujęcia na każdym ekranie", "Oszczędzaj energię na baterii", "Nieruchoma kamera"),
+        "pt": ("Mostrar relógio", "OK", "Cena", "Chuva intensa", "Vista diferente em cada tela", "Economizar energia na bateria", "Câmera fixa"),
+        "ro": ("Afișează ceasul", "Gata", "Scenă", "Ploaie torențială", "Imagine diferită pe fiecare ecran", "Economisește energie pe baterie", "Cameră fixă"),
+        "ru": ("Показывать часы", "Готово", "Сцена", "Сильный дождь", "Разный вид на каждом дисплее", "Экономить энергию от аккумулятора", "Неподвижная камера"),
+        "sk": ("Zobrazovať hodiny", "Hotovo", "Scéna", "Silný dážď", "Iný pohľad na každom displeji", "Šetriť energiu na batérii", "Nehybná kamera"),
+        "sl": ("Prikaži uro", "Končano", "Prizor", "Močan dež", "Drugačen pogled na vsakem zaslonu", "Varčuj z energijo na bateriji", "Mirujoča kamera"),
+        "sr": ("Прикажи сат", "Готово", "Сцена", "Јака киша", "Различит приказ на сваком екрану", "Штеди енергију на батерији", "Непомична камера"),
+        "sv": ("Visa klocka", "Klar", "Scen", "Kraftigt regn", "Olika vy på varje skärm", "Spara energi på batteri", "Stillastående kamera"),
+        "ta": ("கடிகாரத்தைக் காட்டு", "முடிந்தது", "காட்சி", "கனமழை", "ஒவ்வொரு திரையிலும் வேறு காட்சி", "பேட்டரியில் ஆற்றலைச் சேமி", "நிலையான கேமரா"),
+        "te": ("గడియారం చూపించు", "పూర్తయింది", "దృశ్యం", "భారీ వర్షం", "ప్రతి డిస్‌ప్లేలో వేరే దృశ్యం", "బ్యాటరీపై శక్తిని ఆదా చేయి", "స్థిర కెమెరా"),
+        "th": ("แสดงนาฬิกา", "เสร็จสิ้น", "ฉาก", "ฝนตกหนัก", "มุมมองต่างกันในแต่ละจอ", "ประหยัดพลังงานเมื่อใช้แบตเตอรี่", "กล้องนิ่ง"),
+        "tr": ("Saati göster", "Bitti", "Sahne", "Şiddetli yağmur", "Her ekranda farklı görünüm", "Pilde enerji tasarrufu", "Sabit kamera"),
+        "uk": ("Показувати годинник", "Готово", "Сцена", "Сильний дощ", "Різний вигляд на кожному дисплеї", "Заощаджувати енергію від акумулятора", "Нерухома камера"),
+        "ur": ("گھڑی دکھائیں", "ہو گیا", "منظر", "تیز بارش", "ہر ڈسپلے پر مختلف منظر", "بیٹری پر توانائی بچائیں", "ساکن کیمرا"),
+        "vi": ("Hiển thị đồng hồ", "Xong", "Cảnh", "Mưa lớn", "Cảnh khác nhau trên mỗi màn hình", "Tiết kiệm năng lượng khi dùng pin", "Camera cố định"),
+        "zh-Hans": ("显示时钟", "完成", "场景", "大雨", "每个显示器显示不同画面", "使用电池时节能", "固定镜头"),
+        "zh-Hant": ("顯示時鐘", "完成", "場景", "大雨", "每部顯示器顯示不同畫面", "使用電池時節能", "固定鏡頭"),
     ]
 
-    private static var entry: (String, String, String, String) {
+    private static var entry: (String, String, String, String, String, String, String) {
         for id in Locale.preferredLanguages {
             let locale = Locale(identifier: id)
             let language = locale.language.languageCode?.identifier ?? id
@@ -126,58 +160,58 @@ enum RainStrings {
         return table["en"]!
     }
 
-    /// [language: (Street, River, Skyscrapers, Landing, Airport)] — "Tokyo" stays the same everywhere.
-    private static let sceneNames: [String: (String, String, String, String, String)] = [
-        "ar": ("الشارع", "النهر", "ناطحات السحاب", "الهبوط", "المطار"),
-        "bg": ("Улица", "Река", "Небостъргачи", "Кацане", "Летище"),
-        "bn": ("রাস্তা", "নদী", "গগনচুম্বী", "অবতরণ", "বিমানবন্দর"),
-        "ca": ("Carrer", "Riu", "Gratacels", "Aterratge", "Aeroport"),
-        "cs": ("Ulice", "Řeka", "Mrakodrapy", "Přistání", "Letiště"),
-        "da": ("Gade", "Flod", "Skyskrabere", "Landing", "Lufthavn"),
-        "de": ("Straße", "Fluss", "Wolkenkratzer", "Landung", "Flughafen"),
-        "el": ("Δρόμος", "Ποτάμι", "Ουρανοξύστες", "Προσγείωση", "Αεροδρόμιο"),
-        "en": ("Street", "River", "Skyscrapers", "Landing", "Airport"),
-        "es": ("Calle", "Río", "Rascacielos", "Aterrizaje", "Aeropuerto"),
-        "et": ("Tänav", "Jõgi", "Pilvelõhkujad", "Maandumine", "Lennujaam"),
-        "fi": ("Katu", "Joki", "Pilvenpiirtäjät", "Laskeutuminen", "Lentokenttä"),
-        "fr": ("Rue", "Rivière", "Gratte-ciel", "Atterrissage", "Aéroport"),
-        "gu": ("શેરી", "નદી", "ગગનચુંબી ઇમારતો", "ઉતરાણ", "હવાઈ મથક"),
-        "he": ("רחוב", "נהר", "גורדי שחקים", "נחיתה", "שדה תעופה"),
-        "hi": ("सड़क", "नदी", "गगनचुंबी इमारतें", "लैंडिंग", "हवाई अड्डा"),
-        "hr": ("Ulica", "Rijeka", "Neboderi", "Slijetanje", "Zračna luka"),
-        "hu": ("Utca", "Folyó", "Felhőkarcolók", "Leszállás", "Repülőtér"),
-        "id": ("Jalan", "Sungai", "Gedung pencakar langit", "Pendaratan", "Bandara"),
-        "it": ("Strada", "Fiume", "Grattacieli", "Atterraggio", "Aeroporto"),
-        "ja": ("通り", "川", "高層ビル", "着陸", "空港"),
-        "kk": ("Көше", "Өзен", "Зәулім ғимараттар", "Қону", "Әуежай"),
-        "kn": ("ರಸ್ತೆ", "ನದಿ", "ಗಗನಚುಂಬಿ ಕಟ್ಟಡಗಳು", "ಇಳಿಯುವಿಕೆ", "ವಿಮಾನ ನಿಲ್ದಾಣ"),
-        "ko": ("거리", "강", "고층 빌딩", "착륙", "공항"),
-        "lt": ("Gatvė", "Upė", "Dangoraižiai", "Nusileidimas", "Oro uostas"),
-        "lv": ("Iela", "Upe", "Debesskrāpji", "Nolaišanās", "Lidosta"),
-        "ml": ("തെരുവ്", "നദി", "അംബരചുംബികൾ", "ലാൻഡിംഗ്", "വിമാനത്താവളം"),
-        "mr": ("रस्ता", "नदी", "गगनचुंबी इमारती", "लँडिंग", "विमानतळ"),
-        "ms": ("Jalan", "Sungai", "Pencakar langit", "Pendaratan", "Lapangan terbang"),
-        "nb": ("Gate", "Elv", "Skyskrapere", "Landing", "Flyplass"),
-        "nl": ("Straat", "Rivier", "Wolkenkrabbers", "Landing", "Luchthaven"),
-        "or": ("ରାସ୍ତା", "ନଦୀ", "ଗଗନଚୁମ୍ବୀ ଅଟ୍ଟାଳିକା", "ଅବତରଣ", "ବିମାନବନ୍ଦର"),
-        "pa": ("ਗਲੀ", "ਨਦੀ", "ਗਗਨਚੁੰਬੀ ਇਮਾਰਤਾਂ", "ਲੈਂਡਿੰਗ", "ਹਵਾਈ ਅੱਡਾ"),
-        "pl": ("Ulica", "Rzeka", "Wieżowce", "Lądowanie", "Lotnisko"),
-        "pt": ("Rua", "Rio", "Arranha-céus", "Pouso", "Aeroporto"),
-        "ro": ("Stradă", "Râu", "Zgârie-nori", "Aterizare", "Aeroport"),
-        "ru": ("Улица", "Река", "Небоскрёбы", "Посадка", "Аэропорт"),
-        "sk": ("Ulica", "Rieka", "Mrakodrapy", "Pristátie", "Letisko"),
-        "sl": ("Ulica", "Reka", "Nebotičniki", "Pristanek", "Letališče"),
-        "sr": ("Улица", "Река", "Небодери", "Слетање", "Аеродром"),
-        "sv": ("Gata", "Flod", "Skyskrapor", "Landning", "Flygplats"),
-        "ta": ("தெரு", "நதி", "வானளாவிகள்", "தரையிறக்கம்", "விமான நிலையம்"),
-        "te": ("వీధి", "నది", "ఆకాశహర్మ్యాలు", "ల్యాండింగ్", "విమానాశ్రయం"),
-        "th": ("ถนน", "แม่น้ำ", "ตึกระฟ้า", "การลงจอด", "สนามบิน"),
-        "tr": ("Sokak", "Nehir", "Gökdelenler", "İniş", "Havalimanı"),
-        "uk": ("Вулиця", "Річка", "Хмарочоси", "Посадка", "Аеропорт"),
-        "ur": ("گلی", "دریا", "فلک بوس عمارتیں", "لینڈنگ", "ہوائی اڈہ"),
-        "vi": ("Đường phố", "Dòng sông", "Nhà chọc trời", "Hạ cánh", "Sân bay"),
-        "zh-Hans": ("街道", "河流", "摩天大楼", "着陆", "机场"),
-        "zh-Hant": ("街道", "河流", "摩天大樓", "降落", "機場"),
+    /// [language: (Street, River, Skyscrapers, Landing, Airport, Traffic)] — "Tokyo" stays the same everywhere.
+    private static let sceneNames: [String: (String, String, String, String, String, String)] = [
+        "ar": ("الشارع", "النهر", "ناطحات السحاب", "الهبوط", "المطار", "الازدحام"),
+        "bg": ("Улица", "Река", "Небостъргачи", "Кацане", "Летище", "Задръстване"),
+        "bn": ("রাস্তা", "নদী", "গগনচুম্বী", "অবতরণ", "বিমানবন্দর", "যানজট"),
+        "ca": ("Carrer", "Riu", "Gratacels", "Aterratge", "Aeroport", "Embús"),
+        "cs": ("Ulice", "Řeka", "Mrakodrapy", "Přistání", "Letiště", "Zácpa"),
+        "da": ("Gade", "Flod", "Skyskrabere", "Landing", "Lufthavn", "Kø"),
+        "de": ("Straße", "Fluss", "Wolkenkratzer", "Landung", "Flughafen", "Stau"),
+        "el": ("Δρόμος", "Ποτάμι", "Ουρανοξύστες", "Προσγείωση", "Αεροδρόμιο", "Μποτιλιάρισμα"),
+        "en": ("Street", "River", "Skyscrapers", "Landing", "Airport", "Traffic"),
+        "es": ("Calle", "Río", "Rascacielos", "Aterrizaje", "Aeropuerto", "Atasco"),
+        "et": ("Tänav", "Jõgi", "Pilvelõhkujad", "Maandumine", "Lennujaam", "Ummik"),
+        "fi": ("Katu", "Joki", "Pilvenpiirtäjät", "Laskeutuminen", "Lentokenttä", "Ruuhka"),
+        "fr": ("Rue", "Rivière", "Gratte-ciel", "Atterrissage", "Aéroport", "Embouteillage"),
+        "gu": ("શેરી", "નદી", "ગગનચુંબી ઇમારતો", "ઉતરાણ", "હવાઈ મથક", "ટ્રાફિક જામ"),
+        "he": ("רחוב", "נהר", "גורדי שחקים", "נחיתה", "שדה תעופה", "פקק"),
+        "hi": ("सड़क", "नदी", "गगनचुंबी इमारतें", "लैंडिंग", "हवाई अड्डा", "ट्रैफ़िक जाम"),
+        "hr": ("Ulica", "Rijeka", "Neboderi", "Slijetanje", "Zračna luka", "Gužva"),
+        "hu": ("Utca", "Folyó", "Felhőkarcolók", "Leszállás", "Repülőtér", "Dugó"),
+        "id": ("Jalan", "Sungai", "Gedung pencakar langit", "Pendaratan", "Bandara", "Kemacetan"),
+        "it": ("Strada", "Fiume", "Grattacieli", "Atterraggio", "Aeroporto", "Ingorgo"),
+        "ja": ("通り", "川", "高層ビル", "着陸", "空港", "渋滞"),
+        "kk": ("Көше", "Өзен", "Зәулім ғимараттар", "Қону", "Әуежай", "Кептеліс"),
+        "kn": ("ರಸ್ತೆ", "ನದಿ", "ಗಗನಚುಂಬಿ ಕಟ್ಟಡಗಳು", "ಇಳಿಯುವಿಕೆ", "ವಿಮಾನ ನಿಲ್ದಾಣ", "ಟ್ರಾಫಿಕ್ ಜಾಮ್"),
+        "ko": ("거리", "강", "고층 빌딩", "착륙", "공항", "교통 체증"),
+        "lt": ("Gatvė", "Upė", "Dangoraižiai", "Nusileidimas", "Oro uostas", "Spūstis"),
+        "lv": ("Iela", "Upe", "Debesskrāpji", "Nolaišanās", "Lidosta", "Sastrēgums"),
+        "ml": ("തെരുവ്", "നദി", "അംബരചുംബികൾ", "ലാൻഡിംഗ്", "വിമാനത്താവളം", "ഗതാഗതക്കുരുക്ക്"),
+        "mr": ("रस्ता", "नदी", "गगनचुंबी इमारती", "लँडिंग", "विमानतळ", "वाहतूक कोंडी"),
+        "ms": ("Jalan", "Sungai", "Pencakar langit", "Pendaratan", "Lapangan terbang", "Kesesakan"),
+        "nb": ("Gate", "Elv", "Skyskrapere", "Landing", "Flyplass", "Kø"),
+        "nl": ("Straat", "Rivier", "Wolkenkrabbers", "Landing", "Luchthaven", "File"),
+        "or": ("ରାସ୍ତା", "ନଦୀ", "ଗଗନଚୁମ୍ବୀ ଅଟ୍ଟାଳିକା", "ଅବତରଣ", "ବିମାନବନ୍ଦର", "ଟ୍ରାଫିକ ଜାମ"),
+        "pa": ("ਗਲੀ", "ਨਦੀ", "ਗਗਨਚੁੰਬੀ ਇਮਾਰਤਾਂ", "ਲੈਂਡਿੰਗ", "ਹਵਾਈ ਅੱਡਾ", "ਟ੍ਰੈਫਿਕ ਜਾਮ"),
+        "pl": ("Ulica", "Rzeka", "Wieżowce", "Lądowanie", "Lotnisko", "Korek"),
+        "pt": ("Rua", "Rio", "Arranha-céus", "Pouso", "Aeroporto", "Engarrafamento"),
+        "ro": ("Stradă", "Râu", "Zgârie-nori", "Aterizare", "Aeroport", "Ambuteiaj"),
+        "ru": ("Улица", "Река", "Небоскрёбы", "Посадка", "Аэропорт", "Пробка"),
+        "sk": ("Ulica", "Rieka", "Mrakodrapy", "Pristátie", "Letisko", "Zápcha"),
+        "sl": ("Ulica", "Reka", "Nebotičniki", "Pristanek", "Letališče", "Zastoj"),
+        "sr": ("Улица", "Река", "Небодери", "Слетање", "Аеродром", "Гужва"),
+        "sv": ("Gata", "Flod", "Skyskrapor", "Landning", "Flygplats", "Kö"),
+        "ta": ("தெரு", "நதி", "வானளாவிகள்", "தரையிறக்கம்", "விமான நிலையம்", "போக்குவரத்து நெரிசல்"),
+        "te": ("వీధి", "నది", "ఆకాశహర్మ్యాలు", "ల్యాండింగ్", "విమానాశ్రయం", "ట్రాఫిక్ జామ్"),
+        "th": ("ถนน", "แม่น้ำ", "ตึกระฟ้า", "การลงจอด", "สนามบิน", "รถติด"),
+        "tr": ("Sokak", "Nehir", "Gökdelenler", "İniş", "Havalimanı", "Trafik"),
+        "uk": ("Вулиця", "Річка", "Хмарочоси", "Посадка", "Аеропорт", "Затор"),
+        "ur": ("گلی", "دریا", "فلک بوس عمارتیں", "لینڈنگ", "ہوائی اڈہ", "ٹریفک جام"),
+        "vi": ("Đường phố", "Dòng sông", "Nhà chọc trời", "Hạ cánh", "Sân bay", "Kẹt xe"),
+        "zh-Hans": ("街道", "河流", "摩天大楼", "着陆", "机场", "堵车"),
+        "zh-Hant": ("街道", "河流", "摩天大樓", "降落", "機場", "塞車"),
     ]
 
     /// The best match for the user's languages (Chinese script by region, Norwegian → Bokmål).
@@ -268,11 +302,15 @@ enum RainStrings {
     static var towers: String { lookup(sceneNames).2 }
     static var landing: String { lookup(sceneNames).3 }
     static var airport: String { lookup(sceneNames).4 }
+    static var traffic: String { lookup(sceneNames).5 }
 
     static var showClock: String { entry.0 }
     static var done: String { entry.1 }
     static var scene: String { entry.2 }
     static var heavyRain: String { entry.3 }
+    static var differentViews: String { entry.4 }
+    static var powerSaving: String { entry.5 }
+    static var stillCamera: String { entry.6 }
 }
 
 /// Diagnostics: `log stream --predicate 'subsystem == "com.mariuszostrowski.Rain"' --level debug`
@@ -286,11 +324,17 @@ final class RainOptionsSheet: NSObject {
     private let oneShot: Bool
     private let toggle = NSSwitch()
     private let heavyToggle = NSSwitch()
+    private let viewsToggle = NSSwitch()
+    private let powerToggle = NSSwitch()
+    private let stillToggle = NSSwitch()
     private let scenes = NSPopUpButton(frame: .zero, pullsDown: false)
     var onClockChange: (Bool) -> Void = { _ in }
     /// Also called when a setting of the Trees scene changes: the scene is then rebuilt.
     var onSceneChange: (RainScene) -> Void = { _ in }
     var onHeavyRainChange: (Bool) -> Void = { _ in }
+    var onDifferentViewsChange: (Bool) -> Void = { _ in }
+    var onPowerSavingChange: (Bool) -> Void = { _ in }
+    var onStillCameraChange: (Bool) -> Void = { _ in }
 
     // the Trees scene's own settings, shown only while it is the chosen scene
     private let seasons = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -345,6 +389,18 @@ final class RainOptionsSheet: NSObject {
         heavyToggle.target = self
         heavyToggle.action = #selector(heavyToggled(_:))
         let heavyRow = row(RainStrings.heavyRain, heavyToggle)
+        viewsToggle.state = RainOptions.differentViews ? .on : .off
+        viewsToggle.target = self
+        viewsToggle.action = #selector(viewsToggled(_:))
+        let viewsRow = row(RainStrings.differentViews, viewsToggle)
+        powerToggle.state = RainOptions.powerSaving ? .on : .off
+        powerToggle.target = self
+        powerToggle.action = #selector(powerToggled(_:))
+        let powerRow = row(RainStrings.powerSaving, powerToggle)
+        stillToggle.state = RainOptions.stillCamera ? .on : .off
+        stillToggle.target = self
+        stillToggle.action = #selector(stillToggled(_:))
+        let stillRow = row(RainStrings.stillCamera, stillToggle)
 
         seasons.addItems(withTitles: Season.allCases.map(\.title))
         for control in [seasons, daylight, lamps, windowLight, density] as [NSControl] {
@@ -381,7 +437,7 @@ final class RainOptionsSheet: NSObject {
         let separator = NSBox()
         separator.boxType = .separator
 
-        let stack = NSStackView(views: [title, link, separator, sceneRow] + treeRows + [heavyRow, clockRow, buttons])
+        let stack = NSStackView(views: [title, link, separator, sceneRow] + treeRows + [viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
@@ -390,7 +446,7 @@ final class RainOptionsSheet: NSObject {
         stack.setCustomSpacing(16, after: separator)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for v in [separator, sceneRow, heavyRow, clockRow, buttons] + treeRows {
+        for v in [separator, sceneRow, viewsRow, heavyRow, clockRow, stillRow, powerRow, buttons] + treeRows {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
         }
@@ -429,6 +485,9 @@ final class RainOptionsSheet: NSObject {
     func refresh() {
         toggle.state = RainOptions.showClock ? .on : .off
         heavyToggle.state = RainOptions.heavyRain ? .on : .off
+        viewsToggle.state = RainOptions.differentViews ? .on : .off
+        powerToggle.state = RainOptions.powerSaving ? .on : .off
+        stillToggle.state = RainOptions.stillCamera ? .on : .off
         scenes.selectItem(at: RainScene.allCases.firstIndex(of: RainOptions.scene) ?? 0)
         showTrees(RainSettings.load())
     }
@@ -479,6 +538,24 @@ final class RainOptionsSheet: NSObject {
         onHeavyRainChange(on)
     }
 
+    @objc private func powerToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.powerSaving = on
+        onPowerSavingChange(on)
+    }
+
+    @objc private func stillToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.stillCamera = on
+        onStillCameraChange(on)
+    }
+
+    @objc private func viewsToggled(_ sender: NSSwitch) {
+        let on = sender.state == .on
+        RainOptions.differentViews = on
+        onDifferentViewsChange(on)
+    }
+
     @objc private func toggled(_ sender: NSSwitch) {
         let on = sender.state == .on
         RainOptions.showClock = on
@@ -497,13 +574,18 @@ final class RainOptionsSheet: NSObject {
         dismiss()
     }
 
-    /// Ends the sheet however it was presented, and takes it off screen.
+    private(set) var isDismissed = false
+
+    /// Ends the sheet however it was presented, and takes it off screen: on its parent window
+    /// (the modern way), or — when the host began it as an application-modal sheet with no
+    /// parent we can see — with the legacy `NSApp.endSheet(_:)`, called by selector to keep
+    /// the deprecated API out of sight. Taking it off screen without ending it would leave
+    /// System Settings believing it is still open.
     ///
-    /// In the screen saver host the sheet is often not attached to any window we can see
-    /// (`sheetParent` is nil): it was begun as an application-modal sheet. Taking it off
-    /// screen without ending it leaves System Settings believing it is still open, and the
-    /// Options button then does nothing until System Settings is restarted.
+    /// Known macOS 26 bug, not ours: after Options → Done → Done → Screen Saver, System Settings
+    /// gives the preview a dead host window, and Options shows nothing until it is relaunched.
     func dismiss() {
+        isDismissed = true
         if let parent = window.sheetParent {
             parent.endSheet(window)
             if oneShot { return }
@@ -513,7 +595,6 @@ final class RainOptionsSheet: NSObject {
         } else if let parent = NSApp.windows.first(where: { $0.attachedSheet === window }) {
             parent.endSheet(window)
         } else if window.isSheet || window.isVisible {
-            // the legacy application-modal sheet; called by selector to keep the deprecated API out of sight
             NSApp.perform(NSSelectorFromString("endSheet:"), with: window)
         }
         window.orderOut(nil)

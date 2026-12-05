@@ -13,7 +13,7 @@ import Foundation
 import simd
 
 enum RainScene: String, CaseIterable {
-    case street, river, tokyo, towers, landing, airport, trees
+    case street, river, tokyo, towers, landing, airport, traffic, trees
 
     /// Localised name; "Tokyo" is the same in every language.
     var title: String {
@@ -24,6 +24,7 @@ enum RainScene: String, CaseIterable {
         case .towers: return RainStrings.towers
         case .landing: return RainStrings.landing
         case .airport: return RainStrings.airport
+        case .traffic: return RainStrings.traffic
         case .trees:  return RainStrings.cityPark
         }
     }
@@ -41,7 +42,8 @@ enum RainScene: String, CaseIterable {
         case .towers: return SIMD4(3, 0.85, 0.22, 0.07)
         case .landing: return SIMD4(4, 0.30, 0.70, 0.30)
         case .airport: return SIMD4(5, 0.80, 0.25, 0.05)
-        case .trees:  return SIMD4(6, 0, 0, 0)        // no shape layer: the trees are sprites (TreeField)
+        case .traffic: return SIMD4(6, 0.25, 0.70, 0.30)
+        case .trees:  return SIMD4(7, 0, 0, 0)        // no shape layer: the trees are sprites (TreeField)
         }
     }
 }

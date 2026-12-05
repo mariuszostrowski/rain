@@ -36,6 +36,18 @@ final class RainView: ScreenSaverView {
     /// This run's seed, taken once when the run starts.
     private var runSeed: UInt64?
 
+    /// The seed this view builds its world from: the activation's shared seed, so all
+    /// displays show the same scene, or — with "Different view on each display" — that
+    /// seed mixed with the display's own number, so each one gets its own random take.
+    private func worldSeed() -> UInt64 {
+        let base = runSeed ?? UInt64.random(in: 1...UInt64.max)
+        guard !isPreview, RainOptions.differentViews, let id = displayID else { return base }
+        var z = base &+ UInt64(id) &* 0x9E37_79B9_7F4A_7C15          // splitmix64 step
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return (z ^ (z >> 31)) | 1
+    }
+
     /// The display this view is on (nil while it is not in a window yet).
     private var displayID: UInt32? {
         (window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
@@ -45,6 +57,10 @@ final class RainView: ScreenSaverView {
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
     private var halted = false
+
+    /// Saving energy (on battery / Low Power Mode, with the option on): 30 fps, 75 % resolution.
+    private var economy = false
+    private var frameCount: UInt64 = 0
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
@@ -123,8 +139,10 @@ final class RainView: ScreenSaverView {
     private func updateDrawableSize() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: max(1, bounds.width * scale),
-                                         height: max(1, bounds.height * scale))
+        // saving energy: fewer pixels, and the layer scales them up to fill the display
+        let k = economy ? PowerState.economyScale : 1
+        metalLayer.drawableSize = CGSize(width: max(1, (bounds.width * scale * k).rounded()),
+                                         height: max(1, (bounds.height * scale * k).rounded()))
     }
 
     // MARK: - Animation
@@ -152,6 +170,15 @@ final class RainView: ScreenSaverView {
 
     override func animateOneFrame() {
         guard !halted else { return }
+        if frameCount % 30 == 0 {            // twice a second is plenty (the setting is read from disk)
+            let saving = RainOptions.powerSaving && PowerState.constrained
+            if saving != economy {
+                economy = saving
+                updateDrawableSize()         // the renderer rebuilds its textures for the new size
+            }
+        }
+        frameCount &+= 1
+        if economy && frameCount % 2 == 1 { return }   // every other frame: 30 fps
         ensureRenderer()
         guard let renderer else { return }
         let now = CACurrentMediaTime()
@@ -171,9 +198,10 @@ final class RainView: ScreenSaverView {
                                 isPreview: isPreview,
                                 scene: stored.scene,
                                 settings: stored.settings,
-                                worldSeed: runSeed ?? UInt64.random(in: 1...UInt64.max))
+                                worldSeed: worldSeed())
         renderer?.clockEnabled = RainOptions.showClock
         renderer?.heavyRain = RainOptions.heavyRain
+        renderer?.stillCamera = RainOptions.stillCamera
     }
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
@@ -205,6 +233,8 @@ final class RainView: ScreenSaverView {
             guard let self, let renderer = self.renderer else { return }
             renderer.clockEnabled = RainOptions.showClock
             renderer.heavyRain = RainOptions.heavyRain
+            renderer.stillCamera = RainOptions.stillCamera
+            PowerState.invalidate()
             guard self.shown != Self.storedScene() else { return }      // also true of the process that said so
             self.renderer = nil         // rebuilt from the stored settings on the next frame
             self.lastTimestamp = 0
@@ -215,9 +245,12 @@ final class RainView: ScreenSaverView {
     private struct Shown: Equatable {
         var scene: RainScene
         var settings: RainSettings
+        var differentViews: Bool
     }
     private var shown: Shown?
-    private static func storedScene() -> Shown { Shown(scene: RainOptions.scene, settings: RainSettings.load()) }
+    private static func storedScene() -> Shown {
+        Shown(scene: RainOptions.scene, settings: RainSettings.load(), differentViews: RainOptions.differentViews)
+    }
 
     private static var optionsSheet: RainOptionsSheet?
 
@@ -230,7 +263,7 @@ final class RainView: ScreenSaverView {
     override var configureSheet: NSWindow? {
         rainLog.debug("options sheet requested (previous still visible: \(Self.optionsSheet?.window.isVisible ?? false))")
         if #available(macOS 27, *) { return freshConfigureSheet() }
-        Self.optionsSheet?.dismiss()
+        if let old = Self.optionsSheet, !old.isDismissed { old.dismiss() }
         let sheet = RainOptionsSheet()
         Self.optionsSheet = sheet
         connect(sheet)
@@ -243,8 +276,23 @@ final class RainView: ScreenSaverView {
             for view in RainView.instances.allObjects { view.renderer?.clockEnabled = on }
             Self.announceOptionsChange()
         }
+        sheet.onStillCameraChange = { on in
+            for view in RainView.instances.allObjects { view.renderer?.stillCamera = on }
+            Self.announceOptionsChange()
+        }
         sheet.onHeavyRainChange = { on in
             for view in RainView.instances.allObjects { view.renderer?.heavyRain = on }
+            Self.announceOptionsChange()
+        }
+        sheet.onPowerSavingChange = { _ in
+            PowerState.invalidate()          // takes effect on the next frame
+            Self.announceOptionsChange()
+        }
+        sheet.onDifferentViewsChange = { _ in
+            for view in RainView.instances.allObjects where view.renderer != nil {
+                view.renderer = nil          // rebuilt on the next frame with its new seed
+                view.lastTimestamp = 0
+            }
             Self.announceOptionsChange()
         }
         sheet.onSceneChange = { _ in

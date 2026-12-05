@@ -5,7 +5,7 @@
 //  without installing the saver. Started by preview.sh; not part of the saver itself.
 //
 //  Keys: 1 street · 2 city park, summer · 3 city park, autumn · 4 river · 5 Tokyo · 6 skyscrapers
-//        7 landing · 8 airport · R new random scene
+//        7 landing · 8 airport · 9 traffic · R new random scene
 //        H heavy rain · O options sheet · F full screen · ⌘Q quit
 //  The city park's settings, the same ones as the sliders in the options sheet; each key
 //  steps through a few levels:
@@ -79,6 +79,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         add("Skyscrapers", #selector(showTowers), "6")
         add("Landing", #selector(showLanding), "7")
         add("Airport", #selector(showAirport), "8")
+        add("Traffic", #selector(showTraffic), "9")
         scene.addItem(.separator())
         add("New random scene", #selector(newScene), "r")
         add("Heavy rain on/off", #selector(toggleHeavyRain), "h")
@@ -122,6 +123,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
     @objc private func showTowers() { choose(scene: "towers") }
     @objc private func showLanding() { choose(scene: "landing") }
     @objc private func showAirport() { choose(scene: "airport") }
+    @objc private func showTraffic() { choose(scene: "traffic") }
     /// A different scene; the lighting keys then keep it, so that levels can be compared.
     @objc private func newScene() {
         defaults?.set(Int.random(in: 1...Int(Int32.max)), forKey: "previewSeed")
@@ -166,7 +168,7 @@ final class PreviewController: NSObject, NSApplicationDelegate {
         func stored(_ key: String, _ standard: Double) -> Double {
             (defaults?.object(forKey: key) as? NSNumber)?.doubleValue ?? standard
         }
-        window.title = String(format: "Rain preview  ·  A daylight %.2f  ·  W window light %.2f  ·  L lamps %.2f  ·  T trees %.2f  ·  1–8 scene  R new  O options  F full screen",
+        window.title = String(format: "Rain preview  ·  A daylight %.2f  ·  W window light %.2f  ·  L lamps %.2f  ·  T trees %.2f  ·  1–9 scene  R new  O options  F full screen",
                               stored("daylight", 1), stored("windowLight", 0), stored("lamps", 1), stored("density", 1))
     }
 

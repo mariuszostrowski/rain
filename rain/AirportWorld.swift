@@ -64,6 +64,26 @@ final class AirportWorld: SceneWorld {
         var occludes: Bool
     }
 
+    private struct Occluder {            // an airframe part that hides lights behind it
+        var q: [SIMD2<Float>]
+        var lo: SIMD2<Float>, hi: SIMD2<Float>
+        var depth: Float
+    }
+
+    /// One airframe's occluders, with their common bounding box: most lights miss it entirely.
+    private struct OccluderGroup {
+        var lo: SIMD2<Float>, hi: SIMD2<Float>
+        var near: Float
+        var items: [Occluder]
+    }
+
+    private struct Glint {               // a floodlight mirrored in a fuselage
+        var p: SIMD3<Float>
+        var intensity: Float
+        var color: SIMD3<Float>
+        var seed: Float
+    }
+
     private struct Frame {               // an airframe's local axes
         var base: SIMD3<Float>
         var f: SIMD3<Float>              // forward
@@ -112,8 +132,15 @@ final class AirportWorld: SceneWorld {
     private var flights: [Flight] = []
     private var nextFlight: Float = 0
 
-    private var parts: [Part] = []
-    private var occluders: [(q: [SIMD2<Float>], lo: SIMD2<Float>, hi: SIMD2<Float>, depth: Float)] = []
+    // The camera never moves and parked jets stay put, so their geometry, occluders and glints
+    // are worked out once per build; each frame only the taxiing jet is rebuilt.
+    private var staticShapes: [GPUShape] = []         // tower, hangars, poles and parked jets, far to near
+    private var staticDepths: [Float] = []
+    private var parkedGroups: [OccluderGroup] = []
+    private var parkedGlints: [[Glint]] = []
+    private var taxiGroup: OccluderGroup?
+    private var parts: [Part] = []                    // scratch, filled by `part`
+    private var occluders: [Occluder] = []            // scratch, filled by `part`
 
     private(set) var opaqueShapeCount = 0
 
@@ -240,6 +267,28 @@ final class AirportWorld: SceneWorld {
         // traffic on the runway: one movement already under way
         spawnFlight(progress: rng.range(0.2, 0.6))
         nextFlight = rng.range(14, 26)
+
+        // bake everything that stays put
+        parts.removeAll()
+        parkedGroups.removeAll()
+        for p in planes {
+            occluders.removeAll(keepingCapacity: true)
+            airframe(p)
+            if let g = Self.group(occluders) { parkedGroups.append(g) }
+        }
+        let still = (statics + parts).sorted { $0.depth > $1.depth }
+        staticShapes = still.map { GPUShape.panel($0.q, color: $0.color, intensity: 1, kind: 5) }
+        staticDepths = still.map(\.depth)
+        parkedGlints = planes.map { glints($0) }
+        parts.removeAll()
+        occluders.removeAll()
+    }
+
+    private static func group(_ items: [Occluder]) -> OccluderGroup? {
+        guard var lo = items.first?.lo, var hi = items.first?.hi else { return nil }
+        var near = Float.infinity
+        for o in items { lo = simd_min(lo, o.lo); hi = simd_max(hi, o.hi); near = min(near, o.depth) }
+        return OccluderGroup(lo: lo, hi: hi, near: near, items: items)
     }
 
     private func makePlane(base: SIMD3<Float>, heading: Float, parked: Bool) -> Plane {
@@ -333,17 +382,23 @@ final class AirportWorld: SceneWorld {
             nextFlight = rng.range(22, 40)
         }
 
-        // geometry: everything opaque, far to near
-        parts = statics
+        // geometry: everything opaque, far to near — the baked still parts merged with the taxiing jet
+        parts.removeAll(keepingCapacity: true)
         occluders.removeAll(keepingCapacity: true)
-        for p in planes { airframe(p) }
-        if let t = taxiing { airframe(t) }
-        parts.sort { $0.depth > $1.depth }
+        taxiGroup = nil
+        if let t = taxiing {
+            airframe(t)
+            taxiGroup = Self.group(occluders)
+            parts.sort { $0.depth > $1.depth }
+        }
 
         emitter.begin()
+        var k = 0
         for p in parts {
+            while k < staticShapes.count && staticDepths[k] >= p.depth { emitter.shape(staticShapes[k]); k += 1 }
             emitter.shape(.panel(p.q, color: p.color, intensity: 1, kind: 5))
         }
+        while k < staticShapes.count { emitter.shape(staticShapes[k]); k += 1 }
         opaqueShapeCount = emitter.shapes.count
 
         // light pools under the masts on the wet concrete
@@ -354,8 +409,8 @@ final class AirportWorld: SceneWorld {
             glare(q.x, q.y, rx, ry, m.color, 0.013)
         }
         for l in lamps { light(l.p, l.intensity, l.color, size: l.size, reflect: l.reflect, streak: l.streak, seed: l.seed) }
-        for p in planes { aircraftLights(p, taxi: false) }
-        if let t = taxiing { aircraftLights(t, taxi: true) }
+        for (i, p) in planes.enumerated() { aircraftLights(p, glints: parkedGlints[i], taxi: false) }
+        if let t = taxiing { aircraftLights(t, glints: glints(t), taxi: true) }
         for v in vehicles { vehicleLights(v) }
         for f in flights { flightLights(f) }
     }
@@ -368,7 +423,14 @@ final class AirportWorld: SceneWorld {
     }
 
     private func hidden(_ x: Float, _ y: Float, _ z: Float) -> Bool {
-        for o in occluders where o.depth < z - 2 {
+        for g in parkedGroups where hidden(x, y, z, by: g) { return true }
+        if let g = taxiGroup, hidden(x, y, z, by: g) { return true }
+        return false
+    }
+
+    private func hidden(_ x: Float, _ y: Float, _ z: Float, by g: OccluderGroup) -> Bool {
+        guard g.near < z - 2, x >= g.lo.x, x <= g.hi.x, y >= g.lo.y, y <= g.hi.y else { return false }
+        for o in g.items where o.depth < z - 2 {
             guard x >= o.lo.x, x <= o.hi.x, y >= o.lo.y, y <= o.hi.y else { continue }
             var inside = false
             var j = o.q.count - 1
@@ -414,7 +476,7 @@ final class AirportWorld: SceneWorld {
         if occludes {
             var lo = q[0], hi = q[0]
             for v in q { lo = simd_min(lo, v); hi = simd_max(hi, v) }
-            occluders.append((q: q, lo: lo, hi: hi, depth: depth))
+            occluders.append(Occluder(q: q, lo: lo, hi: hi, depth: depth))
         }
     }
 
@@ -507,10 +569,11 @@ final class AirportWorld: SceneWorld {
               F.L(16.1, side * 1.3, cy + 1.05)], SIMD3(0.25, 0.32, 0.4), bias: 0.1, occludes: false)
     }
 
-    private func aircraftLights(_ p: Plane, taxi: Bool) {
+    /// Each floodlight mast mirrored in the glossy fuselage: where along it the reflection sits.
+    private func glints(_ p: Plane) -> [Glint] {
         let F = frame(p)
         let cy = Self.cy, s = p.seed
-        // glints: each floodlight mast mirrored in the glossy fuselage
+        var out: [Glint] = []
         let vd = simd_normalize(F.L(0, 0, cy) - camPos)
         for (k, m) in masts.enumerated() {
             var best: Float = 9, ba: Float = 0
@@ -527,8 +590,15 @@ final class AirportWorld: SceneWorld {
             guard simd_length(h) > 0.01 else { continue }
             h = simd_normalize(h)
             guard simd_dot(h, vd) < -0.05 else { continue }
-            light(P0 + h * 2.0, 0.55 * (1 - best / 0.15), m.color, size: 0.45, reflect: 0, seed: s + Float(k) * 0.07)
+            out.append(Glint(p: P0 + h * 2.0, intensity: 0.55 * (1 - best / 0.15), color: m.color, seed: s + Float(k) * 0.07))
         }
+        return out
+    }
+
+    private func aircraftLights(_ p: Plane, glints: [Glint], taxi: Bool) {
+        let F = frame(p)
+        let cy = Self.cy, s = p.seed
+        for g in glints { light(g.p, g.intensity, g.color, size: 0.45, reflect: 0, seed: g.seed) }
         light(F.L(-6.5, -17.2, cy - 0.2), 0.7, Self.red, size: 0.65, seed: s)               // port
         light(F.L(-6.5, 17.2, cy - 0.2), 0.7, Self.green, size: 0.65, seed: s + 0.1)        // starboard
         light(F.L(-19.8, 0, cy + 1.6), 0.5, Self.white, size: 0.55, seed: s + 0.2)          // tail

@@ -31,12 +31,12 @@ struct RainUniforms {
     var f: SIMD4<Float> // parallax: street offset (uv), bokeh offset (glass units)
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
-    var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, padding around the clock's digits
-    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Trees), shape-layer weights: sharp, soft, haze
-    var n: SIMD4<Float> // trees: autumn, daylight, wind direction, -
+    var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
+    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 City Park), shape-layer weights: sharp, soft, haze
+    var n: SIMD4<Float> // trees: autumn, daylight, wind direction, the walk's height on screen
     var l0: SIMD4<Float> // trees: first lamp, foot x, foot y, power | x of the light by the window
     var l1: SIMD4<Float> // trees: second lamp | strength of the light by the window
-    var lc: SIMD4<Float> // trees: colour of the lamps
+    var lc: SIMD4<Float> // trees: colour of the lamps | padding around the clock's digits
 }
 
 struct GPUDrop {
@@ -62,9 +62,10 @@ private enum RendererError: Error { case missingFunction(String) }
 final class RainRenderer {
 
     private static let maxDrops = 4096
-    private static let maxLights = 512
+    private static let maxLights = TrafficWorld.maxLights
     private static let maxShapes = SceneEmitter.maxShapes
     private static let framesInFlight = 3
+    private static let windscreenIncline: Float = 0.6
 
     private let layer: CAMetalLayer
     private let device: MTLDevice
@@ -77,6 +78,7 @@ final class RainRenderer {
     private let fogPipeline: MTLRenderPipelineState
     private let compositePipeline: MTLRenderPipelineState
     private let spritePipeline: MTLRenderPipelineState
+    private let panePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let photo: MTLTexture
     private let hasPhoto: Bool
@@ -100,6 +102,9 @@ final class RainRenderer {
     private var blurTex: MTLTexture?
     private var waterTex: MTLTexture?
     private var fogTex: [MTLTexture] = []
+    /// The pane's static noise (smudges, wet-film ripple), baked once per size: see `paneFragment`.
+    private var paneTex: MTLTexture?
+    private var needsPaneBake = true
     private var fogIndex = 0
     private var gaussian: MPSImageGaussianBlur?
     // shape layer and its three blurs
@@ -116,12 +121,19 @@ final class RainRenderer {
     private var bufferIndex = 0
     private var time: Float = 0
     private var needsFogInit = true
+    private var drift: Float = 1
+    private var lastDt: Float = 0
     private let cameraPhase: SIMD4<Float>
     private let clock: NeonClock
     private let blank: MTLTexture
 
     /// Neon clock in the top-right corner (off by default, see RainOptions).
     var clockEnabled = false
+
+    /// No camera drift (off by default, see RainOptions): the parallax layers settle back to rest.
+    var stillCamera = false {
+        didSet { if time == 0 { drift = stillCamera ? 0 : 1 } }   // set before the first frame: start at rest
+    }
 
     /// Heavier rain: more drops landing on the glass, a denser curtain of rain
     /// outside and more rings on the river (off by default, see RainOptions).
@@ -153,7 +165,7 @@ final class RainRenderer {
             return nil
         }
 
-        let sceneP, bokehP, shapeP, facadeP, sprite, drop, fog, composite: MTLRenderPipelineState
+        let sceneP, bokehP, shapeP, facadeP, sprite, drop, fog, composite, paneP: MTLRenderPipelineState
         do {
             sceneP = try Self.pipeline(device, library, "fullscreenVertex", "sceneFragment", .rgba16Float, additive: false)
             bokehP = try Self.pipeline(device, library, "bokehVertex", "bokehFragment", .rgba16Float, additive: true)
@@ -163,6 +175,7 @@ final class RainRenderer {
             drop = try Self.pipeline(device, library, "dropVertex", "dropFragment", .rg16Float, additive: true)
             fog = try Self.pipeline(device, library, "fullscreenVertex", "fogFragment", .rg16Float, additive: false)
             composite = try Self.pipeline(device, library, "fullscreenVertex", "compositeFragment", layer.pixelFormat, additive: false)
+            paneP = try Self.pipeline(device, library, "fullscreenVertex", "paneFragment", .rgba16Float, additive: false)
         } catch {
             NSLog("RainGlass: pipeline error: \(error)")
             return nil
@@ -214,6 +227,7 @@ final class RainRenderer {
         self.fogPipeline = fog
         self.compositePipeline = composite
         self.spritePipeline = sprite
+        self.panePipeline = paneP
         self.sampler = sampler
         self.photo = photoTexture
         self.blank = blankTexture
@@ -236,6 +250,7 @@ final class RainRenderer {
         case .towers: self.world = TowersWorld(seed: seed64 &* 2_654_435_761)
         case .landing: self.world = LandingWorld(seed: seed64 &* 2_654_435_761)
         case .airport: self.world = AirportWorld(seed: seed64 &* 2_654_435_761)
+        case .traffic: self.world = TrafficWorld(seed: seed64 &* 2_654_435_761)
         case .trees:
             let field = TreeField(seed: seed64 &* 0xD6E8_FEB8_6659_FD93, settings: settings, detail: isPreview ? 0.5 : 1.0)
             self.world = field
@@ -246,6 +261,7 @@ final class RainRenderer {
         var phaseRNG = RandomGenerator(seed: seed64 &* 0x9E37_79B9)
         self.cameraPhase = SIMD4(phaseRNG.range(0, 6.283), phaseRNG.range(0, 6.283),
                                  phaseRNG.range(0, 6.283), phaseRNG.range(0, 6.283))
+        if scene == .traffic { simulation.incline = Self.windscreenIncline }   // a raked windscreen
     }
 
     deinit {
@@ -269,6 +285,7 @@ final class RainRenderer {
         guard inFlight.wait(timeout: .now() + .milliseconds(50)) == .success else { return }
 
         time += dt
+        lastDt = dt
         let aspect = Float(width) / Float(height)
         simulation.update(dt: dt, aspect: aspect)
         world.keepClockCornerClear = clockEnabled
@@ -331,11 +348,14 @@ final class RainRenderer {
         if clockEnabled {
             let sign = clock.update(dt: dt, aspect: aspect, commandBuffer: cb)
             u.g = sign.region
-            u.h = SIMD4(sign.level, 1, 0, Float(NeonClock.padding))
+            u.h = SIMD4(sign.level, 1, 0, 0)
+            u.lc.w = Float(NeonClock.padding)       // for the clock's reflection among trees
             clockTextures = clock.textures
         }
 
         u.h.z = heavyRain ? 1 : 0
+        // seen at a slant, drops on a raked windscreen look squashed top to bottom
+        u.h.w = scene == .traffic ? 1 - 0.55 * Self.windscreenIncline : 1
 
         // 0b. Neon tubes, panels and water streaks, then their three blurs
         var shapeLayers: [MTLTexture] = [blank, blank, blank]
@@ -428,6 +448,15 @@ final class RainRenderer {
             enc.endEncoding()
         }
 
+        // 4b. The pane's static noise, once per drawable size
+        if needsPaneBake, let paneTex, let enc = beginPass(cb, paneTex, clear: nil) {
+            enc.setRenderPipelineState(panePipeline)
+            enc.setFragmentBytes(&u, length: uSize, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            needsPaneBake = false
+        }
+
         // 5. Composite to screen
         if let enc = beginPass(cb, drawable.texture, clear: nil) {
             enc.setRenderPipelineState(compositePipeline)
@@ -436,9 +465,10 @@ final class RainRenderer {
             enc.setFragmentTexture(blurTex, index: 1)
             enc.setFragmentTexture(waterTex, index: 2)
             enc.setFragmentTexture(fogDst, index: 3)
+            enc.setFragmentTexture(paneTex ?? blank, index: 4)
             // among trees the clock is a reflection in the pane, added here (paneReflection)
             for i in 0..<3 {
-                enc.setFragmentTexture(i < clockTextures.count ? clockTextures[i] : blank, index: 4 + i)
+                enc.setFragmentTexture(i < clockTextures.count ? clockTextures[i] : blank, index: 5 + i)
             }
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -452,11 +482,13 @@ final class RainRenderer {
 
     /// Smooth, never-repeating drift in −1…1, like a camera held by a calm hand.
     private func cameraPosition() -> SIMD2<Float> {
+        // easing the drift in and out, so switching the option never makes the picture jump
+        drift += ((stillCamera ? 0 : 1) - drift) * min(1, lastDt * 1.5)
         let t = time
         let p = cameraPhase
         let x = 0.6 * sin(t * 0.31 + p.x) + 0.4 * sin(t * 0.19 + p.y)
         let y = 0.55 * sin(t * 0.23 + p.z) + 0.3 * sin(t * 0.13 + p.w)
-        return SIMD2(x, y * 0.7)
+        return SIMD2(x, y * 0.7) * drift
     }
 
     // MARK: - Resources
@@ -491,6 +523,8 @@ final class RainRenderer {
         smallTex = makeTexture(.rgba16Float, sw, sh, [.shaderRead, .shaderWrite])
         blurTex = makeTexture(.rgba16Float, sw, sh, [.shaderRead, .shaderWrite])
         waterTex = makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead])
+        paneTex = makeTexture(.rgba16Float, hw, hh, [.renderTarget, .shaderRead])
+        needsPaneBake = true
         fogTex = [makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead]),
                   makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead])].compactMap { $0 }
         fogIndex = 0
