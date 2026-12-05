@@ -11,15 +11,37 @@
 
 import AppKit
 import ScreenSaver
+import notify
 import os
 
+/// Option keys are shared with the cross-process notification handler in `RainView`.
+enum RainOptionKey {
+    static let showClock = "ShowClock"
+    static let scene = "Scene"
+    static let heavyRain = "HeavyRain"
+    static let differentViews = "DifferentViews"
+    static let powerSaving = "PowerSaving"
+    static let stillCamera = "StillCamera"
+}
+
+/// System Settings may host the options sheet in a different `legacyScreenSaver`
+/// process from the preview. Preferences written by one process are cached by the
+/// other, and sandboxed apps cannot post distributed notifications, so changes are
+/// announced with Darwin notifications and the receiver reloads the preferences.
+enum RainOptionNotification {
+    static let prefix = "com.mariuszostrowski.Rain.options."
+    static let keys = [RainOptionKey.showClock, RainOptionKey.scene, RainOptionKey.heavyRain,
+                       RainOptionKey.differentViews, RainOptionKey.powerSaving, RainOptionKey.stillCamera]
+    static func name(for key: String) -> String { prefix + key }
+}
+
 enum RainOptions {
-    private static let showClockKey = "ShowClock"
-    private static let sceneKey = "Scene"
-    private static let heavyRainKey = "HeavyRain"
-    private static let differentViewsKey = "DifferentViews"
-    private static let powerSavingKey = "PowerSaving"
-    private static let stillCameraKey = "StillCamera"
+    private static let showClockKey = RainOptionKey.showClock
+    private static let sceneKey = RainOptionKey.scene
+    private static let heavyRainKey = RainOptionKey.heavyRain
+    private static let differentViewsKey = RainOptionKey.differentViews
+    private static let powerSavingKey = RainOptionKey.powerSaving
+    private static let stillCameraKey = RainOptionKey.stillCamera
 
     private static var defaults: ScreenSaverDefaults? {
         let id = Bundle(for: RainView.self).bundleIdentifier ?? "Rain"
@@ -29,12 +51,24 @@ enum RainOptions {
         return d
     }
 
+    /// Drops this process's cached copy of the preferences and reloads them from
+    /// disk. `ScreenSaverDefaults` otherwise keeps the values it first read, even
+    /// after the options sheet in another process has written new ones.
+    static func refresh() {
+        _ = defaults?.synchronize()
+    }
+
+    private static func broadcast(_ key: String) {
+        notify_post(RainOptionNotification.name(for: key))
+    }
+
     static var showClock: Bool {
         get { defaults?.bool(forKey: showClockKey) ?? false }
         set {
             guard let d = defaults else { return }
             d.set(newValue, forKey: showClockKey)
             d.synchronize()
+            broadcast(showClockKey)
         }
     }
 
@@ -44,6 +78,7 @@ enum RainOptions {
             guard let d = defaults else { return }
             d.set(newValue, forKey: heavyRainKey)
             d.synchronize()
+            broadcast(heavyRainKey)
         }
     }
 
@@ -54,6 +89,7 @@ enum RainOptions {
             guard let d = defaults else { return }
             d.set(newValue, forKey: differentViewsKey)
             d.synchronize()
+            broadcast(differentViewsKey)
         }
     }
 
@@ -64,6 +100,7 @@ enum RainOptions {
             guard let d = defaults else { return }
             d.set(newValue, forKey: powerSavingKey)
             d.synchronize()
+            broadcast(powerSavingKey)
         }
     }
 
@@ -74,6 +111,7 @@ enum RainOptions {
             guard let d = defaults else { return }
             d.set(newValue, forKey: stillCameraKey)
             d.synchronize()
+            broadcast(stillCameraKey)
         }
     }
 
@@ -83,6 +121,7 @@ enum RainOptions {
             guard let d = defaults else { return }
             d.set(newValue.rawValue, forKey: sceneKey)
             d.synchronize()
+            broadcast(sceneKey)
         }
     }
 }
@@ -271,6 +310,9 @@ final class RainOptionsSheet: NSObject {
     /// A new sheet is made for every request (see `RainView.configureSheet`); the window is
     /// never released on close, so the host can't end up holding a dead one.
     override init() {
+        // The sheet may be hosted by a different process than the one that last
+        // wrote the options; do not display that process's cached values.
+        RainOptions.refresh()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 160),
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -372,6 +414,7 @@ final class RainOptionsSheet: NSObject {
 
     /// Shows the stored settings (they may have changed since the sheet was last open).
     func refresh() {
+        RainOptions.refresh()
         toggle.state = RainOptions.showClock ? .on : .off
         heavyToggle.state = RainOptions.heavyRain ? .on : .off
         viewsToggle.state = RainOptions.differentViews ? .on : .off

@@ -8,6 +8,7 @@
 import ScreenSaver
 import QuartzCore
 import Metal
+import notify
 import os
 
 @objc(RainView)
@@ -57,6 +58,7 @@ final class RainView: ScreenSaverView {
     private var renderer: RainRenderer?
     private var lastTimestamp: CFTimeInterval = 0
     private var halted = false
+    private var optionNotificationTokens: [Int32] = []
 
     /// Saving energy (on battery / Low Power Mode, with the option on): 30 fps, 75 % resolution.
     private var economy = false
@@ -73,6 +75,7 @@ final class RainView: ScreenSaverView {
     }
 
     deinit {
+        for token in optionNotificationTokens { notify_cancel(token) }
         DistributedNotificationCenter.default().removeObserver(self)
     }
 
@@ -97,6 +100,21 @@ final class RainView: ScreenSaverView {
             selector: #selector(screenSaverWillStop(_:)),
             name: Notification.Name("com.apple.screensaver.willstop"),
             object: nil)
+
+        // System Settings can run the options sheet and the preview in separate
+        // legacyScreenSaver processes; preferences alone do not reach the live view.
+        observeOptionChanges()
+    }
+
+    private func observeOptionChanges() {
+        for key in RainOptionNotification.keys {
+            var token: Int32 = 0
+            let status = notify_register_dispatch(RainOptionNotification.name(for: key),
+                                                  &token, DispatchQueue.main) { [weak self] _ in
+                self?.applyOptionsChange(key)
+            }
+            if status == 0 { optionNotificationTokens.append(token) }
+        }
     }
 
     // MARK: - Layer
@@ -145,6 +163,9 @@ final class RainView: ScreenSaverView {
         halted = false
         lastTimestamp = 0
         runSeed = isPreview ? UInt64.random(in: 1...UInt64.max) : Self.activationSeed()
+        // A preview host can outlive the options sheet process, so re-read the
+        // preferences at the start of every run instead of trusting its cache.
+        RainOptions.refresh()
         ensureRenderer()
     }
 
@@ -191,6 +212,32 @@ final class RainView: ScreenSaverView {
         halted = true
         renderer = nil
         runSeed = nil
+    }
+
+    private func applyOptionsChange(_ key: String) {
+        rainLog.debug("options changed: \(key, privacy: .public)")
+        RainOptions.refresh()
+        rainLog.debug("options now: scene=\(RainOptions.scene.rawValue, privacy: .public) clock=\(RainOptions.showClock)")
+        switch key {
+        case RainOptionKey.showClock:
+            renderer?.clockEnabled = RainOptions.showClock
+        case RainOptionKey.heavyRain:
+            renderer?.heavyRain = RainOptions.heavyRain
+        case RainOptionKey.stillCamera:
+            renderer?.stillCamera = RainOptions.stillCamera
+        case RainOptionKey.scene, RainOptionKey.differentViews:
+            // These change which world is built, so the next frame starts a new renderer.
+            renderer = nil
+            lastTimestamp = 0
+        case RainOptionKey.powerSaving:
+            PowerState.invalidate()
+        default:
+            renderer?.clockEnabled = RainOptions.showClock
+            renderer?.heavyRain = RainOptions.heavyRain
+            renderer?.stillCamera = RainOptions.stillCamera
+            renderer = nil
+            lastTimestamp = 0
+        }
     }
 
     @objc private func screenSaverWillStop(_ note: Notification) {
