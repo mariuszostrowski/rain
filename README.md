@@ -110,19 +110,21 @@ The edge of town: a park at night, its trees swaying as gusts roll through, with
 
 **Easy on the battery.** With **Save energy on battery** (on by default), Rain switches to 30 frames per second and renders at 75 % of the display's resolution whenever the Mac runs on battery or in Low Power Mode. That roughly halves the GPU work, and the slow-moving rain looks almost the same. On power it runs at full quality.
 
+**Runs well on older Macs too.** On Intel's integrated graphics (UHD, Iris), Rain always runs in its energy-saving mode: 30 frames per second, 65 % of the display's resolution and fewer drops on the glass. On any Mac, if the GPU can't keep up, Rain lowers the resolution step by step (down to half) and raises it again once there is room, so it stays smooth instead of stuttering. A Mac with headroom never drops below full resolution.
+
 **Made for several displays.** Every display gets its own live screen saver. All displays started together share one randomly built scene, so a multi-monitor setup shows the same night on every display. Turn on **Different view on each display** in Options and each display builds its own random take on the scene instead. The rain on each pane is its own, because identical drops side by side would look fake.
 
 ## Requirements
 
-- macOS 26 or later
-- A Mac with Metal (any Apple Silicon Mac is perfect)
+- macOS 14 Sonoma or later
+- Any Mac that runs it: Apple Silicon or Intel (one universal build)
 
 ## Building & installing
 
 1. Open `rain.xcodeproj` in Xcode and build (⌘B).
 2. **Product → Show Build Folder in Finder**, then double-click `Rain.saver`.
 3. Choose **Rain** in **System Settings → Screen Saver**.
-4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic or City Park) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. With City Park chosen, the season and its sliders appear in the same sheet. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On macOS 26, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
+4. Optionally, click **Options…** to pick a **Scene** (Street, River, Tokyo, Skyscrapers, Landing, Airport, Traffic or City Park) and turn on **Different view on each display**, **Heavy rain**, **Show clock**, **Still camera** (no slow camera drift) or **Save energy on battery**. With City Park chosen, the season and its sliders appear in the same sheet. The options are translated into every language macOS supports. The top of the sheet shows the version and a link to this page. On recent macOS versions, if you leave the Screen Saver page and come back, **Options** may show nothing. This is a System Settings bug that affects other screen savers too: quit System Settings (⌘Q) and open it again.
 
 When reinstalling a new build, first remove the old one (right-click it in System Settings → Delete), quit System Settings, and quit the `legacyScreenSaver` process if it's still running. macOS aggressively caches screen savers.
 
@@ -168,7 +170,7 @@ Drop physics (sticking, sliding, merging, shedding, evaporation), traffic, boats
 | `TreeGrowth.swift` | City Park: how the scene is laid out and its trees are grown |
 | `Settings.swift` | The City Park scene's season, lighting and density |
 | `NeonClock.swift` | The neon clock sign and its flicker |
-| `PowerState.swift` | Battery and Low Power Mode detection for energy saving |
+| `PowerState.swift` | Battery, Low Power Mode and weak-GPU detection for energy saving |
 | `RainOptions.swift` | Settings, the Options sheet and its translations |
 | `Shaders.metal` | Everything you actually see |
 

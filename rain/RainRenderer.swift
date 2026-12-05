@@ -127,6 +127,10 @@ final class RainRenderer {
     private let clock: NeonClock
     private let blank: MTLTexture
 
+    /// How long the GPU takes per frame (seconds, smoothed); RainView sizes the drawable by it.
+    var gpuFrameTime: Double { gpuTiming.value }
+    private let gpuTiming = GPUTiming()
+
     /// Neon clock in the top-right corner (off by default, see RainOptions).
     var clockEnabled = false
 
@@ -240,7 +244,8 @@ final class RainRenderer {
         self.shapeBuffers = sbs
         self.spriteBuffers = tbs
         // drops are each display's own; identical drops on two screens would look fake
-        self.simulation = DropSimulation(seed: UInt64.random(in: 1...UInt64.max), detail: isPreview ? 0.6 : 1.0)
+        self.simulation = DropSimulation(seed: UInt64.random(in: 1...UInt64.max),
+                                         detail: isPreview ? 0.6 : (PowerState.isWeakGPU(device) ? 0.75 : 1.0))
         self.scene = scene
         var trees: TreeField?
         switch scene {
@@ -341,7 +346,12 @@ final class RainRenderer {
             return
         }
         let semaphore = inFlight
-        cb.addCompletedHandler { _ in semaphore.signal() }
+        let timing = gpuTiming
+        cb.addCompletedHandler { done in
+            let t = done.gpuEndTime - done.gpuStartTime
+            if t > 0 && t < 1 { timing.add(t) }
+            semaphore.signal()
+        }
 
         // 0. Neon clock (re-rasterised only when the displayed time changes)
         var clockTextures: [MTLTexture] = []
@@ -509,6 +519,7 @@ final class RainRenderer {
     private func ensureTextures(width: Int, height: Int) {
         guard width != textureSize.width || height != textureSize.height else { return }
         textureSize = (width, height)
+        gpuTiming.reset()                  // a new size: measure afresh
 
         let hw = max(1, width / 2), hh = max(1, height / 2)
         let sw = max(1, width / 6), sh = max(1, height / 6)
@@ -622,4 +633,21 @@ final class RainRenderer {
         t.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &px, bytesPerRow: 4)
         return t
     }
+}
+
+/// A smoothed GPU frame time, written from Metal's completion handlers (another thread)
+/// and read on the main thread.
+final class GPUTiming: @unchecked Sendable {
+    private let lock = NSLock()
+    private var smoothed: Double = 0
+
+    var value: Double { lock.lock(); defer { lock.unlock() }; return smoothed }
+
+    func add(_ t: Double) {
+        lock.lock()
+        smoothed = smoothed == 0 ? t : smoothed + (t - smoothed) * 0.1
+        lock.unlock()
+    }
+
+    func reset() { lock.lock(); smoothed = 0; lock.unlock() }
 }

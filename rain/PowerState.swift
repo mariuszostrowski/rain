@@ -9,10 +9,21 @@
 
 import Foundation
 import IOKit.ps
+import Metal
 
 enum PowerState {
     /// Fraction of the display's resolution used while saving energy.
     static let economyScale: CGFloat = 0.75
+
+    /// The same on a weak GPU, where economy is always on.
+    static let weakGPUScale: CGFloat = 0.65
+
+    /// Intel's integrated graphics (UHD, Iris) have a fraction of an Apple GPU's power:
+    /// Rain runs there in economy all the time (30 fps, fewer pixels, fewer drops).
+    static func isWeakGPU(_ device: MTLDevice?) -> Bool {
+        guard let device else { return false }
+        return device.name.localizedCaseInsensitiveContains("intel")
+    }
 
     private static var cached = false
     private static var checkedAt: TimeInterval = -1_000

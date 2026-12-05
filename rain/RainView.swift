@@ -62,6 +62,15 @@ final class RainView: ScreenSaverView {
     private var economy = false
     private var frameCount: UInt64 = 0
 
+    /// Intel integrated graphics: economy always on (see PowerState.isWeakGPU).
+    private lazy var weakGPU = PowerState.isWeakGPU(metalLayer.device)
+
+    /// Dynamic resolution: if the GPU can't keep up, draw fewer pixels (down to half the
+    /// resolution), and climb back slowly once it has room again. 1 on any Mac with headroom.
+    private var dynamicScale: CGFloat = 1
+    private var scaleCooldown = 0
+    private var roomyChecks = 0
+
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
         commonInit()
@@ -139,8 +148,8 @@ final class RainView: ScreenSaverView {
     private func updateDrawableSize() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         metalLayer.contentsScale = scale
-        // saving energy: fewer pixels, and the layer scales them up to fill the display
-        let k = economy ? PowerState.economyScale : 1
+        // saving energy or a struggling GPU: fewer pixels, and the layer scales them up to fill the display
+        let k = (economy ? (weakGPU ? PowerState.weakGPUScale : PowerState.economyScale) : 1) * dynamicScale
         metalLayer.drawableSize = CGSize(width: max(1, (bounds.width * scale * k).rounded()),
                                          height: max(1, (bounds.height * scale * k).rounded()))
     }
@@ -171,10 +180,14 @@ final class RainView: ScreenSaverView {
     override func animateOneFrame() {
         guard !halted else { return }
         if frameCount % 30 == 0 {            // twice a second is plenty (the setting is read from disk)
-            let saving = RainOptions.powerSaving && PowerState.constrained
+            let saving = weakGPU || (RainOptions.powerSaving && PowerState.constrained)
             if saving != economy {
                 economy = saving
+                dynamicScale = 1
+                scaleCooldown = 4
                 updateDrawableSize()         // the renderer rebuilds its textures for the new size
+            } else {
+                adjustResolution()
             }
         }
         frameCount &+= 1
@@ -185,6 +198,33 @@ final class RainView: ScreenSaverView {
         let dt = lastTimestamp == 0 ? 1.0 / 60.0 : now - lastTimestamp
         lastTimestamp = now
         renderer.render(dt: Float(min(max(dt, 0.0), 0.1)))
+    }
+
+    /// Checked twice a second: the frame's GPU time against what the frame rate allows.
+    /// The GPU lowers its own clock when it has room, so a busy but fitting GPU is normal;
+    /// only a frame that no longer fits at all (over budget) means it can't keep up.
+    /// Down quickly (10 % steps), back up slowly (5 %, after 3 s with plenty of room).
+    private func adjustResolution() {
+        guard !isPreview, let renderer else { return }
+        if scaleCooldown > 0 { scaleCooldown -= 1; return }          // let a new size settle first
+        let gpu = renderer.gpuFrameTime
+        guard gpu > 0 else { return }
+        let budget = (economy ? 2.0 : 1.0) / 60.0
+        var next = dynamicScale
+        if gpu > budget * 1.05 {
+            next = max(0.5, dynamicScale - 0.1)
+            roomyChecks = 0
+        } else if gpu < budget * 0.5 && dynamicScale < 1 {
+            roomyChecks += 1
+            if roomyChecks >= 6 { next = min(1, dynamicScale + 0.05); roomyChecks = 0 }
+        } else {
+            roomyChecks = 0
+        }
+        if abs(next - dynamicScale) > 0.001 {
+            dynamicScale = next
+            scaleCooldown = 4
+            updateDrawableSize()
+        }
     }
 
     /// A new renderer per run also means a new random street every time.
