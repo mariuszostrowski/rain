@@ -78,12 +78,16 @@ The view from an upper floor of the terminal, out across a wet, floodlit apron.
 ### Traffic.
 Stuck in a jam on a three-lane street, looking out through your own windscreen.
 
+![Traffic](https://github.com/mariuszostrowski/rain/blob/main/screenshots/traffic.jpg)
+
 - Queues of cars stand ahead in all three lanes, brake lights glowing and smeared red across the wet asphalt. Each car hides whatever is behind it, and the lane markings run off between them.
 - The queues creep forward in waves, stopping and starting. Sometimes the left lane moves faster, sometimes the right, sometimes yours. Now and then someone signals a lane change. Beyond the median, the oncoming traffic's headlights drift past.
 - Inside the car, the top of the steering wheel sits at the bottom left, and the rear-view mirror shows the street behind you: the queues' headlights, the street lamps and the cars that have just passed, all moving as you move.
 
 ### Christmas Tree.
 A snowy night in an old town market square, seen from a first-floor window across it.
+
+![Skyscrapers](https://github.com/mariuszostrowski/rain/blob/main/screenshots/christmas.jpg)
 
 - A tall Christmas tree stands in the middle of the square, hung with about 400 coloured bulbs, with a star on top. Now and then a single bulb on the tree or on a garland glints, flashes or flickers like a loose contact.
 - Tenements line the square, with snow on their roofs and sills. Their windows switch on and off through the evening, and the shop fronts on the ground floor glow warm.
