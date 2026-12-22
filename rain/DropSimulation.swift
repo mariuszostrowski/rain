@@ -57,7 +57,8 @@ final class DropSimulation {
     private var rng: RandomGenerator
     private var spawnAccumulator: Float = 0
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
     private let detail: Float
 
     var rainIntensity: Float = 1
@@ -90,7 +91,7 @@ final class DropSimulation {
             aspect = newAspect
             reseed()
         }
-        time += dt
+        elapsed += Double(dt)
 
         // Rain arrives in slow gusts
         let gust = 0.55 + 0.9 * (0.5 + 0.5 * sin(time * 0.11) * sin(time * 0.047 + 1.3))
@@ -122,8 +123,7 @@ final class DropSimulation {
         var n = 0
         for d in drops where n < capacity {
             let g = 1 - (1 - d.grow) * (1 - d.grow) // ease-out appearance
-            p[n] = GPUDrop(a: SIMD4(d.x, d.y, d.r * g, d.stretch),
-                           b: SIMD4(d.vx, d.vy, 0, 0))
+            p[n] = GPUDrop(a: SIMD4(d.x, d.y, d.r * g, d.stretch))
             n += 1
         }
         return n

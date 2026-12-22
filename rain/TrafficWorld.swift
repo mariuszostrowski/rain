@@ -71,7 +71,8 @@ final class TrafficWorld: SceneWorld {
 
     private var rng: RandomGenerator
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
 
     // per run
     private var horizon: Float = 0.5
@@ -116,7 +117,7 @@ final class TrafficWorld: SceneWorld {
         let warmths: [Float] = [1.0, 0.7, 0.3]
         warmth = warmths[Int(rng.unit() * 3) % 3]
         sodiumShare = warmth > 0.9 ? 0.95 : (warmth > 0.5 ? 0.6 : 0.1)
-        time = 0
+        elapsed = 0
         eyeZ = 2.3
 
         lanes = Self.laneXs.map { x in
@@ -191,9 +192,10 @@ final class TrafficWorld: SceneWorld {
             build()
         }
         let dt = min(dt, 0.1)
-        time += dt
+        elapsed += Double(dt)
         updateLanes(dt: dt)
         updateScenery(dt: dt)
+        rebase()
         emitAll()
     }
 
@@ -251,6 +253,18 @@ final class TrafficWorld: SceneWorld {
         }
     }
 
+    /// Now and then moves the whole street back towards zero: far from it a Float could no longer
+    /// hold a crawling car's small steps. (900 m: the period of the lane markings, see sceneParams.)
+    private func rebase() {
+        let shift: Float = 900
+        guard eyeZ > 2 * shift else { return }
+        eyeZ -= shift
+        signalZ -= shift
+        for li in lanes.indices { for i in lanes[li].cars.indices { lanes[li].cars[i].z -= shift } }
+        for i in lamps.indices { lamps[i].z -= shift }
+        for i in oncoming.indices { oncoming[i].z -= shift }
+    }
+
     private func updateScenery(dt: Float) {
         // lamps behind us move to the front
         for left in [true, false] {
@@ -268,7 +282,8 @@ final class TrafficWorld: SceneWorld {
             spawnOncoming(z: eyeZ + 165)
             nextOncoming = rng.range(1.5, 7)
         }
-        if signalZ - eyeZ < 25 { signalZ = eyeZ + rng.range(90, 160) }
+        // we drive under the light and it leaves the view; the next one fades in from far away
+        if signalZ - eyeZ < 5 { signalZ = eyeZ + rng.range(150, 190) }
     }
 
     // MARK: - Projection

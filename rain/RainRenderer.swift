@@ -3,9 +3,9 @@
 //  rain
 //
 //  Frame pipeline:
-//   0. shapes    – neon tubes / panels / water streaks of River and Tokyo (½ res),
+//   0. shapes    – neon, panels, facades, airframes, streaks: all scenes but Street (½ res),
 //                  blurred at three radii (½, ¼, ⅛ res, MPS)
-//   1. scene     – the world behind the glass (Street, River or Tokyo) + bokeh (½ res, HDR)
+//   1. scene     – the world behind the glass (one of eight scenes) + bokeh  (½ res, HDR)
 //   2. blur      – heavy gaussian of the scene, seen through condensation  (⅙ res, MPS)
 //   3. water     – drops splatted as metaballs: R = height, G = height·radius (½ res)
 //   4. fog       – persistent condensation map: R = fog, G = wetness       (½ res, ping-pong)
@@ -30,12 +30,11 @@ struct RainUniforms {
     var k: SIMD4<Float> // parallax: glass offset (uv), glass zoom, street zoom
     var g: SIMD4<Float> // neon clock region: x, y, width, height (glass units)
     var h: SIMD4<Float> // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
-    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic), shape-layer weights: sharp, soft, haze
+    var m: SIMD4<Float> // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 Christmas), shape-layer weights: sharp, soft, haze
 }
 
 struct GPUDrop {
     var a: SIMD4<Float> // x, y, radius, stretch
-    var b: SIMD4<Float> // vx, vy, -, -
 }
 
 struct GPUBokeh {
@@ -100,8 +99,15 @@ final class RainRenderer {
     private var blurHaze: MPSImageGaussianBlur?
     private var textureSize = (width: 0, height: 0)
     private var bufferIndex = 0
-    private var time: Float = 0
+    /// Running time, kept in Double: a Float clock loses its small steps after days of running.
+    private var elapsed: Double = 0
+    /// The shaders' clock starts over every 9 hours or so, while a Float still resolves a frame.
+    private var shaderTime: Float { Float(elapsed.truncatingRemainder(dividingBy: 32_768)) }
     private var needsFogInit = true
+    /// The condensation from before a change of size: the next frame starts from it (stretched to
+    /// the new size), so the mist and the drops' trails don't vanish.
+    private var fogCarry: MTLTexture?
+    private var fogAspect: Float = 0
     private var drift: Float = 1
     private var lastDt: Float = 0
     private let cameraPhase: SIMD4<Float>
@@ -117,7 +123,7 @@ final class RainRenderer {
 
     /// No camera drift (off by default, see RainOptions): the parallax layers settle back to rest.
     var stillCamera = false {
-        didSet { if time == 0 { drift = stillCamera ? 0 : 1 } }   // set before the first frame: start at rest
+        didSet { if elapsed == 0 { drift = stillCamera ? 0 : 1 } }   // set before the first frame: start at rest
     }
 
     /// Heavier rain: more drops landing on the glass, a denser curtain of rain
@@ -250,7 +256,7 @@ final class RainRenderer {
         // frames (window hidden, display asleep), skip this frame instead of hanging.
         guard inFlight.wait(timeout: .now() + .milliseconds(50)) == .success else { return }
 
-        time += dt
+        elapsed += Double(dt)
         lastDt = dt
         let aspect = Float(width) / Float(height)
         simulation.update(dt: dt, aspect: aspect)
@@ -272,7 +278,7 @@ final class RainRenderer {
         let opaqueCount = world.opaqueShapeCount
 
         var u = RainUniforms(
-            a: SIMD4(aspect, time, dt, needsFogInit ? 1 : 0),
+            a: SIMD4(aspect, shaderTime, dt, needsFogInit ? 1 : 0),
             b: SIMD4(Float(width), Float(height), Float(waterTex.width), Float(waterTex.height)),
             c: SIMD4(photoAspect, hasPhoto ? 1 : 0, 0.8, 0.11),
             d: SIMD4(16.0, 7.0, 1.0, seed),
@@ -289,7 +295,6 @@ final class RainRenderer {
         u.f = SIMD4(street.x, street.y, lights.x * aspect, lights.y)
         // Each layer is zoomed just enough that its edges never come into view
         u.k = SIMD4(pane.x, pane.y, 1 + 2.2 * Self.glassShift, 1 + 2.2 * Self.streetShift)
-        needsFogInit = false
         let uSize = MemoryLayout<RainUniforms>.stride
 
         guard let drawable = layer.nextDrawable(), let cb = queue.makeCommandBuffer() else {
@@ -382,7 +387,7 @@ final class RainRenderer {
         }
 
         // 4. Condensation / wetness memory
-        let fogSrc = fogTex[fogIndex]
+        let fogSrc = fogCarry ?? fogTex[fogIndex]
         let fogDst = fogTex[1 - fogIndex]
         fogIndex = 1 - fogIndex
         if let enc = beginPass(cb, fogDst, clear: nil) {
@@ -394,6 +399,9 @@ final class RainRenderer {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
         }
+
+        needsFogInit = false               // only now: a frame skipped above must not lose it
+        fogCarry = nil
 
         // 4b. The pane's static noise, once per drawable size
         if needsPaneBake, let paneTex, let enc = beginPass(cb, paneTex, clear: nil) {
@@ -427,10 +435,10 @@ final class RainRenderer {
     private func cameraPosition() -> SIMD2<Float> {
         // easing the drift in and out, so switching the option never makes the picture jump
         drift += ((stillCamera ? 0 : 1) - drift) * min(1, lastDt * 1.5)
-        let t = time
         let p = cameraPhase
-        let x = 0.6 * sin(t * 0.31 + p.x) + 0.4 * sin(t * 0.19 + p.y)
-        let y = 0.55 * sin(t * 0.23 + p.z) + 0.3 * sin(t * 0.13 + p.w)
+        func wave(_ speed: Double, _ phase: Float) -> Float { Float(sin(elapsed * speed + Double(phase))) }
+        let x = 0.6 * wave(0.31, p.x) + 0.4 * wave(0.19, p.y)
+        let y = 0.55 * wave(0.23, p.z) + 0.3 * wave(0.13, p.w)
         return SIMD2(x, y * 0.7) * drift
     }
 
@@ -463,16 +471,25 @@ final class RainRenderer {
         waterTex = makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead])
         paneTex = makeTexture(.rgba16Float, hw, hh, [.renderTarget, .shaderRead])
         needsPaneBake = true
+        // the same picture at another size keeps its condensation; another shape starts afresh
+        let newAspect = Float(width) / Float(height)
+        if abs(newAspect - fogAspect) > 0.01 {
+            fogCarry = nil
+            needsFogInit = true
+        } else if fogCarry == nil && !needsFogInit && fogTex.count == 2 {
+            fogCarry = fogTex[fogIndex]
+        }
+        fogAspect = newAspect
         fogTex = [makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead]),
                   makeTexture(.rg16Float, hw, hh, [.renderTarget, .shaderRead])].compactMap { $0 }
         fogIndex = 0
-        needsFogInit = true
 
         let g = MPSImageGaussianBlur(device: device, sigma: max(2.0, Float(sh) * 0.03))
         g.edgeMode = .clamp
         gaussian = g
 
-        // shape layer (River, Tokyo): sharp ½, soft ¼, haze ⅛ resolution
+        // shape layer (every scene but Street): sharp ½, soft ¼, haze ⅛ resolution
+        guard scene != .street else { return }
         let qw = max(1, width / 4), qh = max(1, height / 4)
         let ew = max(1, width / 8), eh = max(1, height / 8)
         shapesTex = makeTexture(.rgba16Float, hw, hh, [.renderTarget, .shaderRead])

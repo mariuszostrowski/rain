@@ -79,7 +79,8 @@ final class BokehField {
     private var glows: [Glow] = []
     private var lights: [GPUBokeh] = []
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
     private var nextCar: Float = 0.5
 
     init(seed: UInt64) {
@@ -92,7 +93,7 @@ final class BokehField {
             aspect = newAspect
             build()
         }
-        time += dt
+        elapsed += Double(dt)
         updateCars(dt: dt)
         updateGlows(dt: dt)
         emitAll()

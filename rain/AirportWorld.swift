@@ -108,7 +108,8 @@ final class AirportWorld: SceneWorld {
     private var rng: RandomGenerator
     private let emitter = SceneEmitter()
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
 
     // camera: an upper floor of the terminal, looking out across the apron
     private var camH: Float = 15
@@ -346,7 +347,7 @@ final class AirportWorld: SceneWorld {
             emitter.aspect = newAspect
             build()
         }
-        time += dt
+        elapsed += Double(dt)
 
         // parked jets now and then start or stop their engines (beacons on / off)
         for i in planes.indices {
@@ -642,7 +643,7 @@ final class AirportWorld: SceneWorld {
             glare(q.x, q.y, 0.156, 0.104, Self.white, 0.35 * off)
         }
         light(SIMD3(X - hx * 14, Y + 1, Z), 0.5 * off, Self.white, size: 0.6, reflect: 0.1, seed: s + 0.1)
-        light(SIMD3(X, Y, Z - 17), 0.6 * off, hx > 0 ? Self.red : Self.green, size: 0.6, reflect: 0.1, seed: s + 0.2)
+        light(SIMD3(X, Y, Z - 17), 0.6 * off, hx > 0 ? Self.green : Self.red, size: 0.6, reflect: 0.1, seed: s + 0.2)
         if (time + s).truncatingRemainder(dividingBy: 1) < 0.15 {
             light(SIMD3(X, Y + 2.5, Z), 0.7 * off, Self.red, size: 0.6, reflect: 0.1, seed: s + 0.3)
         }

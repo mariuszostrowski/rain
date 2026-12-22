@@ -22,7 +22,7 @@ struct Uniforms {
     float4 h; // neon clock brightness (flicker), clock enabled, heavy rain, drop squash (raked pane)
     float4 m; // scene: kind (0 Street, 1 River, 2 Tokyo, 3 Skyscrapers, 4 Landing, 5 Airport, 6 Traffic, 7 Christmas), shape-layer weights: sharp, soft, haze
 };
-struct DropInstance  { float4 a; float4 b; }; // a: x, y, radius, stretch
+struct DropInstance  { float4 a; };           // a: x, y, radius, stretch
 struct BokehInstance { float4 a; float4 b; }; // a: x, y, radius, intensity | b: rgb, seed
 struct ShapeInstance { float4 a; float4 b; float4 c; float4 d; }; // p0p1 | p2p3 | rgb, intensity | kind, width, pattern, reflection
 
@@ -654,6 +654,22 @@ float4 tenementColor(ShapeVOut in, float t) {
     return float4(col, 1.0);
 }
 
+// Christmas: 1 where the tree covers a point (glass units, no parallax), 0 beside it, soft at the edge.
+// The camera and the tiers must match ChristmasWorld.swift. P = (horizon, -, the tree's x, its height).
+float behindTree(float2 g, float4 P) {
+    const float camH = 5.0, focal = 1.63, treeZ = 27.0, radius = 4.4, tiers = 11.0;
+    float x = abs(g.x - P.z) * treeZ / focal;                   // metres at the tree
+    float h = camH - (g.y - P.x) * treeZ / focal;
+    float H = P.w, inside = -1.0;                               // how far inside the nearest tier (m)
+    for (float i = 0.0; i < tiers; i += 1.0) {
+        float h0 = 0.8 + i * (H - 1.4) / tiers;
+        float top = min(h0 + (H - 0.8) / tiers * 2.1, H), base = h0 - 0.3;
+        float halfW = radius * (1.0 - (h0 - 0.8) / (H - 0.8)) + 0.3;
+        inside = max(inside, min(halfW * (top - h) / (top - base) - x, h - base));
+    }
+    return smoothstep(-0.12, 0.12, inside);
+}
+
 fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[buffer(0)]]) {
     float kind = in.info.x;
     float pattern = in.info.z;
@@ -670,7 +686,8 @@ fragment float4 shapeFragment(ShapeVOut in [[stage_in]], constant Uniforms& U [[
     float coverage = U.m.x > 4.5 ? 0.0 : 1.0;
     if (kind > 3.5) {                          // soft glare: landing lights in the rain
         float2 d = (in.uv - 0.5) * 2.0;
-        return float4(in.color.rgb * in.color.a * exp(-dot(d, d) * 3.0), coverage);
+        float seen = U.m.x > 6.5 && in.info.w > 0.5 ? 1.0 - behindTree(in.g - U.f.zw, U.e) : 1.0;
+        return float4(in.color.rgb * in.color.a * exp(-dot(d, d) * 3.0) * seen, coverage);
     }
     float m = 1.0;
     if (kind > 0.5 && kind < 1.5) {
@@ -965,28 +982,36 @@ fragment float4 paneFragment(FSOut in [[stage_in]], constant Uniforms& U [[buffe
 // off, big soft out-of-focus ones drifting right past the glass. Each flake sits in a cell of a
 // grid that falls; every column of cells has its own speed, every flake its own sway, and slow gusts
 // push the whole snowfall sideways (the near layers further, the far ones hardly at all).
+// Heavy rain: a snowstorm, faster and gustier, with a second set of flakes on a shifted grid.
 float snowfall(float2 g, float t, float heavy) {
     const float cells[5]   = { 0.016, 0.024, 0.036, 0.070, 0.17 };
     const float speeds[5]  = { 0.035, 0.055, 0.085, 0.14, 0.25 };     // screen heights per second
     const float radii[5]   = { 0.0011, 0.0018, 0.0032, 0.007, 0.028 };
     const float alphas[5]  = { 0.55, 0.6, 0.6, 0.42, 0.22 };
-    const float present[5] = { 0.9, 0.9, 0.85, 0.7, 0.6 };
+    const float present[5] = { 0.86, 0.86, 0.81, 0.67, 0.57 };
+    const float reach[5]   = { 1.6, 1.6, 1.6, 2.0, 1.05 };            // where a flake has faded out, in radii
     float gust = 0.05 * sin(t * 0.11) + 0.03 * sin(t * 0.27 + 1.0) + 0.015 * sin(t * 0.61 + 2.0);
+    gust *= mix(1.0, 1.8, heavy);
     float total = 0.0;
-    for (int L = 0; L < 5; L++) {
-        float fl = float(L);
+    int count = heavy > 0.5 ? 10 : 5;
+    for (int i = 0; i < count; i++) {
+        int L = i % 5;
+        float fl = float(i);                                           // also tells the two sets' dice apart
         float cs = cells[L];
         float2 p = g;
-        p.x -= gust * (0.2 + 0.4 * fl);                                // nearer layers swing further
+        p.x -= gust * (0.2 + 0.4 * float(L)) + (i >= 5 ? 0.43 * cs : 0.0);   // nearer layers swing further
         float column = floor(p.x / cs);
         float3 ch = hash32(float2(column, 31.0 + fl * 7.0));
-        p.y -= t * speeds[L] * (0.65 + 0.7 * ch.x) + ch.y * 10.0;      // each column falls at its own pace
+        p.y -= t * speeds[L] * mix(1.0, 1.5, heavy) * (0.65 + 0.7 * ch.x) + ch.y * 10.0;      // each column falls at its own pace
         float2 id = floor(p / cs);
         float3 h = hash32(id + fl * 17.3);
-        if (h.z > present[L] * mix(0.95, 1.0, heavy)) continue;
+        if (h.z > mix(present[L], 0.95, heavy)) continue;
         float r = radii[L] * mix(0.6, 1.4, h.y);
-        float2 c = (id + 0.25 + 0.5 * h.xy) * cs;
-        c.x += sin(t * (0.5 + 1.2 * h.z) + h.x * 6.283) * cs * 0.15;    // its own lazy sway
+        float2 u = float2(0.18 + 0.64 * h.x, 0.1 + 0.8 * h.y);
+        u.x += sin(t * (0.5 + 1.2 * h.z) + h.x * 6.283) * 0.15;         // its own lazy sway
+        // kept a flake's reach away from the cell's edges, which would cut it off in a straight line
+        float room = min(r * reach[L] / cs, 0.45);
+        float2 c = (id + mix(float2(room), float2(1.0 - room), u)) * cs;
         float d = length(p - c) / r;
         float m;
         if (L == 4)      m = (1.0 - smoothstep(0.85, 1.05, d)) * (0.75 + 0.35 * smoothstep(0.5, 1.0, d));   // a bokeh disc

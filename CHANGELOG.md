@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.1
+
+### Christmas Tree
+- "Heavy rain" now brings a real snowstorm: more than twice as much snow, falling faster in stronger gusts.
+- The tree hides the lanterns, garlands and light on the snow behind it; they no longer shine through.
+- Snowflakes are no longer cut off along a straight edge.
+
+### Every scene
+- The mist and the drops' trails stay on the glass when you plug in or unplug the Mac, or when Rain adjusts its resolution. Before, the whole pane fogged over at once.
+- Animations keep their pace when the screen saver runs for days without a break.
+
+### Other fixes
+- River and Airport: boats and aircraft on the runway show the correct navigation light, green when they move to the right and red when they move to the left.
+- Traffic: the traffic light ahead no longer vanishes as you approach it. You drive under it, and the next one appears in the distance.
+- If the graphics can't start, Rain tries again every 10 seconds instead of on every frame.
+- Street uses less graphics memory.
+
 ## 2.0
 
 ### New scene: Christmas Tree

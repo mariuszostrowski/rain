@@ -68,7 +68,8 @@ final class TokyoWorld: SceneWorld {
     private var signals: [(light: Highlight, reflection: SIMD2<Float>)] = []
     private var cars: [Car] = []
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
     private var nextCar: Float = 1
 
     // Camera: above the near pavement, turned towards the opposite facade
@@ -360,7 +361,7 @@ final class TokyoWorld: SceneWorld {
             emitter.aspect = newAspect
             build()
         }
-        time += dt
+        elapsed += Double(dt)
 
         for i in signs.indices { updateLevel(&signs[i], dt) }
 

@@ -44,7 +44,8 @@ final class LandingWorld: SceneWorld {
     private var blinks: [Blink] = []
     private var nextBlink: Float = 0
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
     private var reflectScale: Float = 1             // the aircraft only mirrors in the runway when it is low
 
     // camera: low, just short of the threshold, a little to one side, looking down the runway
@@ -170,7 +171,7 @@ final class LandingWorld: SceneWorld {
             emitter.aspect = newAspect
             build()
         }
-        time += dt
+        elapsed += Double(dt)
 
         // a new aircraft every 16–20 s; each one is gone before the next appears
         nextPlane -= dt

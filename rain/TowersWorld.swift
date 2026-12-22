@@ -35,7 +35,8 @@ final class TowersWorld: SceneWorld {
     private var facades: [GPUShape] = []
     private var beacons: [Beacon] = []
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
 
     private var camH: Float = 160
     private var horizon: Float = 0.5
@@ -171,7 +172,7 @@ final class TowersWorld: SceneWorld {
             emitter.aspect = newAspect
             build()
         }
-        time += dt
+        elapsed += Double(dt)
         emitter.begin()
         for f in facades { emitter.shape(f) }
         for b in beacons {

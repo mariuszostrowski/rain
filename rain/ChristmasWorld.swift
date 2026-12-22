@@ -7,8 +7,7 @@
 //  tree, a star on top; tenements round the square with warm windows and lit shop fronts;
 //  old lanterns on posts with garlands of bulbs strung between them; snow on the cobbles
 //  and the roofs. The camera is turned a little to the right, so the rows of houses
-//  recede at an angle. Snow falls between the window and the square (composite shader),
-//  frost creeps in from the edges of the pane.
+//  recede at an angle. Snow falls between the window and the square (composite shader).
 //
 //  Garden ("world") coordinates: X along the back row, d away from the window, h up (metres).
 //  The camera is turned by `yaw`; the tree and the lights hung on it are round, so they are
@@ -42,7 +41,8 @@ final class ChristmasWorld: SceneWorld {
     private var glows: [GPUShape] = []
     private var lights: [Light] = []
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
 
     // camera (must match christmasBackground in Shaders.metal only through sceneParams)
     private let camH: Float = 5.0
@@ -56,11 +56,18 @@ final class ChristmasWorld: SceneWorld {
         set { emitter.keepClockCornerClear = newValue }
     }
 
-    /// For the sky and the snow (shader): horizon, seed.
+    /// For the shader: horizon, seed (sky and snow), the tree's screen x and its height (m).
     private var skySeed: Float = 0
-    var sceneParams: SIMD4<Float> { SIMD4(horizon, skySeed, 0, 0) }
+    var sceneParams: SIMD4<Float> { SIMD4(horizon, skySeed, project(treeX, 0, Self.treeZ).x, treeHeight) }
 
     private(set) var opaqueShapeCount = 0
+
+    // the tree: camera-space x (m), height (m); distance, radius and tiers are the same every time
+    private var treeX: Float = 0
+    private var treeHeight: Float = 13
+    private static let treeZ: Float = 27
+    private static let treeRadius: Float = 4.4
+    private static let treeTiers = 11
 
     init(seed: UInt64) {
         rng = RandomGenerator(seed: seed)
@@ -74,9 +81,6 @@ final class ChristmasWorld: SceneWorld {
     /// Garden coordinates → camera space (x across, z depth).
     private func rot(_ X: Float, _ d: Float) -> (x: Float, z: Float) {
         (X * cos(yaw) - d * sin(yaw), X * sin(yaw) + d * cos(yaw))
-    }
-    private func unrot(_ x: Float, _ z: Float) -> (X: Float, d: Float) {
-        (x * cos(yaw) + z * sin(yaw), -x * sin(yaw) + z * cos(yaw))
     }
     private func world(_ X: Float, _ h: Float, _ d: Float) -> SIMD2<Float> {
         let c = rot(X, d)
@@ -101,7 +105,38 @@ final class ChristmasWorld: SceneWorld {
                            sparkles: Bool = false) {
         let cz = rot(X, d)
         guard cz.z > 1 else { return }
-        addLight(project(cz.x, h, cz.z), r, i, c, sparkles: sparkles)
+        let p = project(cz.x, h, cz.z)
+        let seen = cz.z > Self.treeZ ? 1 - treeCover(p, r) : 1      // the tree hides what stands behind it
+        addLight(p, r, i * seen, c, sparkles: sparkles)
+    }
+
+    /// One tier of branches: a triangle, given by its base and top (m) and the half width of the base.
+    /// Must match `behindTree()` in Shaders.metal.
+    private func treeTier(_ i: Int) -> (base: Float, top: Float, half: Float) {
+        let h0 = 0.8 + Float(i) * (treeHeight - 1.4) / Float(Self.treeTiers)
+        let h1 = min(h0 + (treeHeight - 0.8) / Float(Self.treeTiers) * 2.1, treeHeight)
+        return (h0 - 0.3, h1, Self.treeRadius * (1 - (h0 - 0.8) / (treeHeight - 0.8)) + 0.3)
+    }
+
+    /// The share of a disc at `p` (glass units) that the tree covers, 0…1.
+    private func treeCover(_ p: SIMD2<Float>, _ r: Float) -> Float {
+        let scale = Self.treeZ / focal                              // glass units → metres at the tree
+        var covered = 0, total = 0
+        for iy in -2...2 {
+            for ix in -2...2 where ix * ix + iy * iy <= 5 {
+                total += 1
+                let x = (p.x + Float(ix) * 0.4 * r - aspect * 0.5) * scale - treeX
+                let h = camH - (p.y + Float(iy) * 0.4 * r - horizon) * scale
+                for i in 0..<Self.treeTiers {
+                    let t = treeTier(i)
+                    if h > t.base && h < t.top && abs(x) < t.half * (t.top - h) / (t.top - t.base) {
+                        covered += 1
+                        break
+                    }
+                }
+            }
+        }
+        return Float(covered) / Float(total)
     }
 
     /// Mean seconds between two glints of one bulb: with ~600 bulbs, a few somewhere every second.
@@ -123,9 +158,10 @@ final class ChristmasWorld: SceneWorld {
                                        c: SIMD4(color.x, color.y, color.z, 1), d: SIMD4(5, 0, 0, 0))))
     }
     /// A soft glow: an ellipse filling the quad around `c`, half size `hs` (glass units).
-    private func glow(_ c: SIMD2<Float>, _ hs: SIMD2<Float>, _ color: SIMD3<Float>, _ i: Float) {
+    /// `behind`: it lies behind the tree, which then hides its part of it (in the shader).
+    private func glow(_ c: SIMD2<Float>, _ hs: SIMD2<Float>, _ color: SIMD3<Float>, _ i: Float, behind: Bool = false) {
         let q = [c + SIMD2(-hs.x, -hs.y), c + SIMD2(hs.x, -hs.y), c + SIMD2(hs.x, hs.y), c + SIMD2(-hs.x, hs.y)]
-        glows.append(.panel(q, color: color, intensity: i, kind: 4))
+        glows.append(.panel(q, color: color, intensity: i, reflection: behind, kind: 4))
     }
 
     // MARK: - Build
@@ -134,6 +170,8 @@ final class ChristmasWorld: SceneWorld {
         opaque.removeAll(); glows.removeAll(); lights.removeAll()
         r0 = rng.range(0.042, 0.05)
         skySeed = rng.range(0, 100)
+        treeX = rng.range(-1.5, 0.5)
+        treeHeight = rng.range(12.8, 13.3)
 
         // the tenements round the square: across the back, down the left side, the right side
         row(from: -40, to: 40) { s in (s, 58) }
@@ -199,7 +237,8 @@ final class ChristmasWorld: SceneWorld {
                 }
                 let c = world(Xm, 0, dm)
                 let hw = abs(world(X1, 0, d1).x - world(X0, 0, d0).x) * 0.55
-                glow(c + SIMD2(0, 0.006), SIMD2(max(hw, 0.02), max(hw * 0.18, 0.008)), pick(Self.warm), 0.10)
+                glow(c + SIMD2(0, 0.006), SIMD2(max(hw, 0.02), max(hw * 0.18, 0.008)), pick(Self.warm), 0.10,
+                     behind: depth(Xm, dm) > Self.treeZ)
             }
             s = e + rng.range(0, 0.4)
         }
@@ -235,7 +274,7 @@ final class ChristmasWorld: SceneWorld {
                 // its pool of light on the snow
                 let c = world(p.X, 0, p.d)
                 let rr = 3.2 / z * focal
-                glow(c, SIMD2(rr * 1.6, rr * 0.5), SIMD3(1.0, 0.66, 0.34), 0.16)
+                glow(c, SIMD2(rr * 1.6, rr * 0.5), SIMD3(1.0, 0.66, 0.34), 0.16, behind: z > Self.treeZ)
             }
             for (a, b) in zip(placed, placed.dropFirst()) {
                 let span = hypot(b.X - a.X, b.d - a.d)
@@ -257,17 +296,15 @@ final class ChristmasWorld: SceneWorld {
 
     /// The tree: a tall spruce in the middle of the square, hundreds of coloured bulbs, a star on top.
     private func tree() {
-        let xc = rng.range(-1.5, 0.5), zc: Float = 27
-        let height = rng.range(12.8, 13.3), radius: Float = 4.4
+        let xc = treeX, zc = Self.treeZ
+        let height = treeHeight, radius = Self.treeRadius
         let needles = SIMD3<Float>(0.004, 0.040, 0.012)
         // body: tiers of drooping branches, each a broad triangle
-        for i in 0..<11 {
-            let h0 = 0.8 + Float(i) * (height - 1.4) / 11
-            let h1 = min(h0 + (height - 0.8) / 11 * 2.1, height)
-            let r = radius * (1 - (h0 - 0.8) / (height - 0.8)) + 0.3
-            let apex = project(xc, h1, zc)
+        for i in 0..<Self.treeTiers {
+            let t = treeTier(i)
+            let apex = project(xc, t.top, zc)
             let shade = 0.85 + 0.3 * rng.unit()
-            solid([apex, apex, project(xc + r, h0 - 0.3, zc), project(xc - r, h0 - 0.3, zc)], needles * shade, depth: zc - 0.01 * Float(i))
+            solid([apex, apex, project(xc + t.half, t.base, zc), project(xc - t.half, t.base, zc)], needles * shade, depth: zc - 0.01 * Float(i))
         }
         solid([project(xc - 0.2, 1.2, zc), project(xc + 0.2, 1.2, zc), project(xc + 0.25, 0, zc), project(xc - 0.25, 0, zc)],
               SIMD3(0.012, 0.009, 0.008), depth: zc + 0.1)
@@ -299,7 +336,7 @@ final class ChristmasWorld: SceneWorld {
             emitter.aspect = newAspect
             build()
         }
-        time += dt
+        elapsed += Double(dt)
         emitter.begin()
         for o in opaque { emitter.shape(o.shape) }
         for g in glows { emitter.shape(g) }

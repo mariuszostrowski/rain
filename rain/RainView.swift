@@ -56,6 +56,8 @@ final class RainView: ScreenSaverView {
 
     private let metalLayer = CAMetalLayer()
     private var renderer: RainRenderer?
+    /// When to try again after the renderer failed to start (no Metal, shaders that don't compile).
+    private var retryAt: CFTimeInterval = 0
     private var lastTimestamp: CFTimeInterval = 0
     private var halted = false
     private var optionNotificationTokens: [Int32] = []
@@ -171,6 +173,7 @@ final class RainView: ScreenSaverView {
         }
         halted = false
         lastTimestamp = 0
+        retryAt = 0
         runSeed = isPreview ? UInt64.random(in: 1...UInt64.max) : Self.activationSeed()
         // A preview host can outlive the options sheet process, so re-read the
         // preferences at the start of every run instead of trusting its cache.
@@ -235,13 +238,15 @@ final class RainView: ScreenSaverView {
 
     /// A new renderer per run also means a new random street every time.
     private func ensureRenderer() {
-        guard renderer == nil else { return }
+        guard renderer == nil, CACurrentMediaTime() >= retryAt else { return }
         updateDrawableSize()
         renderer = RainRenderer(layer: metalLayer,
                                 bundle: Bundle(for: RainView.self),
                                 isPreview: isPreview,
                                 scene: RainOptions.scene,
                                 worldSeed: worldSeed())
+        // a failure logs its reason; trying again on every frame would only burn the CPU
+        retryAt = renderer == nil ? CACurrentMediaTime() + 10 : 0
         renderer?.clockEnabled = RainOptions.showClock
         renderer?.heavyRain = RainOptions.heavyRain
         renderer?.stillCamera = RainOptions.stillCamera

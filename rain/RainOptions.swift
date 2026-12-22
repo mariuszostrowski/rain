@@ -411,17 +411,6 @@ final class RainOptionsSheet: NSObject {
         NSWorkspace.shared.open(Self.projectURL)
     }
 
-    /// Shows the stored settings (they may have changed since the sheet was last open).
-    func refresh() {
-        RainOptions.refresh()
-        toggle.state = RainOptions.showClock ? .on : .off
-        heavyToggle.state = RainOptions.heavyRain ? .on : .off
-        viewsToggle.state = RainOptions.differentViews ? .on : .off
-        powerToggle.state = RainOptions.powerSaving ? .on : .off
-        stillToggle.state = RainOptions.stillCamera ? .on : .off
-        scenes.selectItem(at: RainScene.allCases.firstIndex(of: RainOptions.scene) ?? 0)
-    }
-
     @objc private func heavyToggled(_ sender: NSSwitch) {
         let on = sender.state == .on
         RainOptions.heavyRain = on

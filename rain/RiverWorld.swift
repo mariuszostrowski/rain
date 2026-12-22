@@ -56,7 +56,8 @@ final class RiverWorld: SceneWorld {
     private var windows: [Light] = []
     private var boats: [Boat] = []
     private var aspect: Float = 0
-    private var time: Float = 0
+    private var elapsed: Double = 0                   // kept in Double: a Float clock stalls after days of running
+    private var time: Float { Float(elapsed) }
     private var skylineSeed: Float = 0
 
     var keepClockCornerClear: Bool {
@@ -126,7 +127,7 @@ final class RiverWorld: SceneWorld {
         }
         // navigation lights: red port / green starboard at the bow, white stern and masthead
         lights.append(BoatLight(dx: heading * length / 2, dy: -0.01,
-                                color: heading > 0 ? SIMD3(1, 0.05, 0.03) : SIMD3(0.1, 1, 0.4),
+                                color: heading > 0 ? SIMD3(0.1, 1, 0.4) : SIMD3(1, 0.05, 0.03),   // the side turned to us
                                 intensity: brightness * 0.8, radius: R0 * 0.7, reflects: true, seed: rng.unit()))
         lights.append(BoatLight(dx: -heading * length / 2, dy: -0.01, color: SIMD3(1, 0.95, 0.9),
                                 intensity: brightness * 0.5, radius: R0 * 0.7, reflects: false, seed: rng.unit()))
@@ -147,7 +148,7 @@ final class RiverWorld: SceneWorld {
             emitter.aspect = newAspect
             build()
         }
-        time += dt
+        elapsed += Double(dt)
 
         for i in windows.indices {
             windows[i].timer -= dt
