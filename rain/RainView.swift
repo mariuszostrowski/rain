@@ -54,7 +54,7 @@ final class RainView: ScreenSaverView {
         (window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 
-    private let metalLayer = CAMetalLayer()
+    private var metalLayer = RainView.makeMetalLayer()
     private var renderer: RainRenderer?
     /// When to try again after the renderer failed to start (no Metal, shaders that don't compile).
     private var retryAt: CFTimeInterval = 0
@@ -93,12 +93,6 @@ final class RainView: ScreenSaverView {
     private func commonInit() {
         animationTimeInterval = 1.0 / 60.0
 
-        metalLayer.device = MTLCreateSystemDefaultDevice()
-        metalLayer.pixelFormat = .bgra8Unorm_srgb
-        metalLayer.framebufferOnly = true
-        metalLayer.isOpaque = true
-        metalLayer.maximumDrawableCount = 3
-        metalLayer.backgroundColor = NSColor.black.cgColor
         wantsLayer = true
         updateDrawableSize()
 
@@ -130,10 +124,26 @@ final class RainView: ScreenSaverView {
 
     // MARK: - Layer
 
-    override func makeBackingLayer() -> CALayer { metalLayer }
+    private static func makeMetalLayer() -> CAMetalLayer {
+        let layer = CAMetalLayer()
+        layer.device = MTLCreateSystemDefaultDevice()
+        layer.pixelFormat = .bgra8Unorm_srgb
+        layer.framebufferOnly = true
+        layer.isOpaque = true
+        layer.maximumDrawableCount = 3
+        layer.backgroundColor = NSColor.black.cgColor
+        return layer
+    }
+
+    override func makeBackingLayer() -> CALayer {
+        let backing = CALayer()
+        backing.backgroundColor = NSColor.black.cgColor
+        backing.addSublayer(metalLayer)
+        return backing
+    }
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { /* Metal renders into the layer */ }
-    override func draw(_ rect: NSRect) { /* Metal renders into the layer */ }
+    override func updateLayer() { /* Metal renders into the sublayer */ }
+    override func draw(_ rect: NSRect) { /* Metal renders into the sublayer */ }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -151,6 +161,10 @@ final class RainView: ScreenSaverView {
     }
 
     private func updateDrawableSize() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        metalLayer.frame = bounds
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         metalLayer.contentsScale = scale
         // saving energy or a struggling GPU: fewer pixels, and the layer scales them up to fill the display
@@ -254,9 +268,26 @@ final class RainView: ScreenSaverView {
 
     /// Stops drawing and releases GPU resources; the view can be restarted later.
     private func shutDown() {
+        let wasRendering = renderer != nil
         halted = true
         renderer = nil
         runSeed = nil
+        guard wasRendering, !isPreview else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.halted else { return }
+            self.releaseDrawables()
+        }
+    }
+
+    /// replaces the metal layer to free drawables that old views keep in memory
+    private func releaseDrawables() {
+        let fresh = Self.makeMetalLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.replaceSublayer(metalLayer, with: fresh)
+        CATransaction.commit()
+        metalLayer = fresh
+        updateDrawableSize()
     }
 
     private func applyOptionsChange(_ key: String) {
